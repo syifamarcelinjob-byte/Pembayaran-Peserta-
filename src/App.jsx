@@ -3,14 +3,11 @@ import { supabase } from "./supabaseClient";
 
 /* ============================== DATA & CONSTANTS ============================== */
 
-const SKEMA = {
-  STD: [3750000, 2500000, 2000000, 1500000, 1500000, 1500000, 1500000, 1500000],
-  SB5: [3750000, 5000000, 5000000, 2000000],
-};
-const SKEMA_LABEL = {
-  STD: "Standar (8 tahap)",
-  SB5: "Sertifikasi Batch 5 (4 tahap)",
-};
+// Program/skema bawaan. Selanjutnya bisa ditambah & diubah lewat tab "Program" di aplikasi.
+const DEFAULT_SKEMA = [
+  { id: "STD", nama: "Standar (8 tahap)", interval: 1, tahap: [3750000, 2500000, 2000000, 1500000, 1500000, 1500000, 1500000, 1500000] },
+  { id: "SB5", nama: "Sertifikasi Batch 5 (4 tahap)", interval: 1, tahap: [3750000, 5000000, 5000000, 2000000] },
+];
 
 const PESERTA_SEED = [{"nama":"Jilly","wa":"081291888990","batch":"Sertifikasi Batch 5","skema":"SB5","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Bayu Dendi Susandhy","wa":"089688246326","batch":"Sertifikasi Batch 5","skema":"SB5","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Putri Widyastuti","wa":"083147879946","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Shalma Dhena Abdul","wa":"0881010121698","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Hilma Ambar Khoerunisa","wa":"085211750008","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Ratu Aliqah Fahendra","wa":"089527353093","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Jihan Tri Rizky","wa":"0895321655155","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Welly Caecar Harliansyah","wa":"0895330529327","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Meta Juwita Sari","wa":"083176940319","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Ali Akbar","wa":"082372486577","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Bintang Aditya Dewantoro","wa":"0895323211977","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Fadhil M Irsyad","wa":"085841502798","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Hazizi Apriansyah","wa":"082373368969","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Alifviana Melanie Suci","wa":"085179787904","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Ainur Putri Lil Firdaus","wa":"0895360879246","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Weydia Yustina Rahma Putri","wa":"083196107599","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Aulia Rahma","wa":"083862941309","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Kurniyah","wa":"089518870465","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Tia Safitri Dewi","wa":"083120896686","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Intan Ratnasari","wa":"083824823502","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Wahyuni Ayu Kinasih","wa":"082312589077","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Afifa Khairunnisa","wa":"081524781113","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Indah Tri Rumiati","wa":"0895401528533","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Keisha de Zahra","wa":"087783799990","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Neysa Rizmadya Dwi Putri","wa":"087874883184","batch":"Wasaida Batch 2","skema":"STD","total_biaya":15750000,"tanggal_mulai":"2026-05-01"},{"nama":"Inayah Wulandari","wa":"087894523772","batch":"Mulai 2026","skema":"STD","total_biaya":15750000,"tanggal_mulai":null},{"nama":"Haifa Hurin Zakiyah","wa":"083148078276","batch":"Mulai 2026","skema":"STD","total_biaya":15750000,"tanggal_mulai":null},{"nama":"Rifal Maulana","wa":"083182363422","batch":"Mulai 2026","skema":"STD","total_biaya":15750000,"tanggal_mulai":null}].map((p, i) => ({ id: "p" + i, ...p }));
 
@@ -26,14 +23,14 @@ const fmtTanggal = (s) => {
 };
 const today = () => new Date();
 
-function cumulativeAt(skema, tahap) {
-  const arr = SKEMA[skema] || SKEMA.STD;
+function cumulativeAt(map, id, tahap) {
+  const arr = map[id]?.tahap || [];
   let sum = 0;
-  for (let i = 0; i < tahap && i < arr.length; i++) sum += arr[i];
+  for (let i = 0; i < tahap && i < arr.length; i++) sum += Number(arr[i]) || 0;
   return sum;
 }
-function totalBiayaSkema(skema) {
-  return (SKEMA[skema] || SKEMA.STD).reduce((a, b) => a + b, 0);
+function totalBiayaSkema(map, id) {
+  return (map[id]?.tahap || []).reduce((a, b) => a + (Number(b) || 0), 0);
 }
 function monthsBetween(startStr, end) {
   const start = new Date(startStr + "T00:00:00");
@@ -41,26 +38,31 @@ function monthsBetween(startStr, end) {
   if (end.getDate() < start.getDate()) m -= 1;
   return m;
 }
-function currentTahap(peserta, ref) {
+function currentTahap(map, peserta, ref) {
   if (!peserta.tanggal_mulai) return null;
-  const maxT = (SKEMA[peserta.skema] || SKEMA.STD).length;
+  const sk = map[peserta.skema];
+  const maxT = (sk?.tahap || []).length;
+  const interval = Number(sk?.interval) > 0 ? Number(sk.interval) : 1;
   const m = monthsBetween(peserta.tanggal_mulai, ref);
-  return Math.min(maxT, Math.max(1, m + 1));
+  return Math.min(maxT, Math.max(1, Math.floor(m / interval) + 1));
 }
 function totalTerbayar(nama, logs) {
   return logs.filter((l) => l.nama === nama).reduce((a, l) => a + (Number(l.nominal) || 0), 0);
 }
-function computeStatus(peserta, logs, ref) {
+function computeStatus(map, peserta, logs, ref) {
   const terbayar = totalTerbayar(peserta.nama, logs);
-  const totalBiaya = peserta.total_biaya || totalBiayaSkema(peserta.skema);
-  if (terbayar >= totalBiaya) {
-    return { label: "LUNAS", kind: "lunas", terbayar, totalBiaya, seharusnya: totalBiaya, selisih: terbayar - totalBiaya, tahap: (SKEMA[peserta.skema] || SKEMA.STD).length };
+  if (!map[peserta.skema]) {
+    return { label: "PROGRAM?", kind: "warn", terbayar, totalBiaya: 0, seharusnya: null, selisih: null, tahap: null };
   }
-  const tahap = currentTahap(peserta, ref);
+  const totalBiaya = totalBiayaSkema(map, peserta.skema);
+  if (terbayar >= totalBiaya) {
+    return { label: "LUNAS", kind: "lunas", terbayar, totalBiaya, seharusnya: totalBiaya, selisih: terbayar - totalBiaya, tahap: map[peserta.skema].tahap.length };
+  }
+  const tahap = currentTahap(map, peserta, ref);
   if (tahap === null) {
     return { label: "ISI TANGGAL", kind: "warn", terbayar, totalBiaya, seharusnya: null, selisih: null, tahap: null };
   }
-  const seharusnya = cumulativeAt(peserta.skema, tahap);
+  const seharusnya = cumulativeAt(map, peserta.skema, tahap);
   const selisih = terbayar - seharusnya;
   return {
     label: selisih >= 0 ? "AMAN" : "NUNGGAK",
@@ -109,26 +111,34 @@ function yyyymm(dateStr) {
 function useCloudState(key, initial) {
   const [value, setValue] = useState(initial);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const { data, error: err } = await supabase.from("kv_store").select("value").eq("key", key).maybeSingle();
+        const { data, error } = await supabase.from("kv_store").select("value").eq("key", key).maybeSingle();
         if (!cancelled) {
-          if (data && data.value !== null && data.value !== undefined) setValue(data.value);
-          setLoaded(true);
+          if (error) setFailed(true);
+          else if (data && data.value !== null && data.value !== undefined) setValue(data.value);
         }
       } catch (e) {
-        if (!cancelled) setLoaded(true);
+        if (!cancelled) setFailed(true);
       }
+      if (!cancelled) setLoaded(true);
     })();
     return () => { cancelled = true; };
   }, [key]);
   const persist = async (next) => {
     setValue(next);
-    try { await supabase.from("kv_store").upsert({ key, value: next, updated_at: new Date().toISOString() }); } catch (e) {}
+    try {
+      const { error } = await supabase.from("kv_store").upsert({ key, value: next, updated_at: new Date().toISOString() });
+      setSaveError(!!error);
+    } catch (e) {
+      setSaveError(true);
+    }
   };
-  return [value, persist, loaded];
+  return [value, persist, loaded, failed, saveError];
 }
 
 /* ============================== UI ATOMS ============================== */
@@ -244,11 +254,12 @@ function Letterhead({ children, docLabel, docNo, docDate }) {
 
 export default function App() {
   const [unlocked, setUnlocked] = useState(false);
-  const [config, setConfig, configLoaded] = useCloudState("app-config", { accessCode: "" });
-  const [peserta, setPeserta, pesertaLoaded] = useCloudState("peserta-list", null);
-  const [logs, setLogs, logsLoaded] = useCloudState("log-pembayaran", null);
-  const [invoices, setInvoices] = useCloudState("invoice-history", []);
-  const [kwitansiHist, setKwitansiHist] = useCloudState("kwitansi-history", []);
+  const [config, setConfig, configLoaded, configFailed, configSaveErr] = useCloudState("app-config", { accessCode: "" });
+  const [peserta, setPeserta, pesertaLoaded, pesertaFailed, pesertaSaveErr] = useCloudState("peserta-list", null);
+  const [logs, setLogs, logsLoaded, logsFailed, logsSaveErr] = useCloudState("log-pembayaran", null);
+  const [invoices, setInvoices, invLoaded, invFailed, invSaveErr] = useCloudState("invoice-history", []);
+  const [kwitansiHist, setKwitansiHist, kwLoaded, kwFailed, kwSaveErr] = useCloudState("kwitansi-history", []);
+  const [skemaData, setSkemaData, skemaLoaded, skemaFailed, skemaSaveErr] = useCloudState("skema-list", null);
   const [codeInput, setCodeInput] = useState("");
   const [newCode, setNewCode] = useState("");
   const [error, setError] = useState("");
@@ -264,21 +275,27 @@ export default function App() {
   const [draftInvoice, setDraftInvoice] = useState(null);
   const [pickingInvoice, setPickingInvoice] = useState(false);
   const [draftKwitansi, setDraftKwitansi] = useState(null);
+  const [editingSkema, setEditingSkema] = useState(null); // {} = program baru, {id,...} = edit
 
-  const ready = configLoaded && pesertaLoaded && logsLoaded;
+  const ready = configLoaded && pesertaLoaded && logsLoaded && invLoaded && kwLoaded && skemaLoaded;
+  const anyFailed = configFailed || pesertaFailed || logsFailed || invFailed || kwFailed || skemaFailed;
+  const anySaveErr = configSaveErr || pesertaSaveErr || logsSaveErr || invSaveErr || kwSaveErr || skemaSaveErr;
 
-  // seed data on first load
+  // seed data on first load (hanya kalau database terbaca normal tapi memang masih kosong)
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || anyFailed) return;
     if (peserta === null) setPeserta(PESERTA_SEED);
     if (logs === null) setLogs(LOG_SEED);
+    if (skemaData === null) setSkemaData(DEFAULT_SKEMA);
   }, [ready]); // eslint-disable-line
 
   const pesertaList = peserta || [];
   const logList = logs || [];
+  const skemaList = skemaData || DEFAULT_SKEMA;
+  const skemaMap = useMemo(() => Object.fromEntries(skemaList.map((sk) => [sk.id, sk])), [skemaList]);
   const ref = today();
 
-  const rows = useMemo(() => pesertaList.map((p) => ({ p, s: computeStatus(p, logList, ref) })), [pesertaList, logList]);
+  const rows = useMemo(() => pesertaList.map((p) => ({ p, s: computeStatus(skemaMap, p, logList, ref) })), [pesertaList, logList, skemaMap]);
 
   const summary = useMemo(() => {
     const c = { total: rows.length, lunas: 0, aman: 0, nunggak: 0, warn: 0 };
@@ -310,16 +327,28 @@ export default function App() {
     setError("");
   }
   function addPeserta(data) {
-    const next = [...pesertaList, { id: "p" + Date.now(), total_biaya: totalBiayaSkema(data.skema), ...data }];
+    const next = [...pesertaList, { id: "p" + Date.now(), total_biaya: totalBiayaSkema(skemaMap, data.skema), ...data }];
     setPeserta(next);
     setAddingPeserta(false);
   }
   function updatePeserta(id, data) {
-    setPeserta(pesertaList.map((p) => (p.id === id ? { ...p, ...data, total_biaya: totalBiayaSkema(data.skema) } : p)));
+    setPeserta(pesertaList.map((p) => (p.id === id ? { ...p, ...data, total_biaya: totalBiayaSkema(skemaMap, data.skema) } : p)));
     setEditingPeserta(null);
   }
   function deletePeserta(id) {
     setPeserta(pesertaList.filter((p) => p.id !== id));
+    setConfirmDelete(null);
+  }
+  function saveSkema(data) {
+    if (editingSkema && editingSkema.id) {
+      setSkemaData(skemaList.map((sk) => (sk.id === editingSkema.id ? { ...sk, ...data } : sk)));
+    } else {
+      setSkemaData([...skemaList, { id: "S" + Date.now(), ...data }]);
+    }
+    setEditingSkema(null);
+  }
+  function deleteSkema(id) {
+    setSkemaData(skemaList.filter((sk) => sk.id !== id));
     setConfirmDelete(null);
   }
   function updateTanggalMulai(id, tanggal) {
@@ -396,6 +425,20 @@ export default function App() {
     );
   }
 
+  if (anyFailed) {
+    return (
+      <div className="min-h-[560px] flex items-center justify-center bg-[#F7F5EF] p-6">
+        {FONTS}
+        <div className="max-w-md w-full">
+          <div className="font-display text-xl font-semibold text-[#A6402F] mb-2">Tidak bisa memuat data</div>
+          <p className="text-sm text-[#1C2B40] font-body mb-3">Aplikasi gagal terhubung ke database, jadi data tidak ditampilkan supaya tidak ada data yang tertimpa.</p>
+          <p className="text-sm text-[#6B6455] font-body mb-5">Kemungkinan penyebab: project Supabase sedang paused karena lama tidak dipakai, atau koneksi internet bermasalah. Buka dashboard Supabase, klik Resume project jika statusnya paused, lalu muat ulang halaman ini.</p>
+          <Btn onClick={() => window.location.reload()}>Muat Ulang</Btn>
+        </div>
+      </div>
+    );
+  }
+
   /* ---------- gate: first run, set access code ---------- */
   if (!config.accessCode) {
     return (
@@ -436,6 +479,7 @@ export default function App() {
   const NAV = [
     { id: "dashboard", label: "Dashboard" },
     { id: "peserta", label: "Data Peserta" },
+    { id: "program", label: "Program" },
     { id: "pembayaran", label: "Log Pembayaran" },
     { id: "invoice", label: "Invoice" },
     { id: "kwitansi", label: "Kwitansi" },
@@ -465,6 +509,11 @@ export default function App() {
 
         {/* Main */}
         <div className="flex-1 p-6 max-w-5xl">
+          {anySaveErr && (
+            <div className="mb-4 px-4 py-3 rounded-md bg-[#F7E8E4] text-[#A6402F] text-sm border border-[#E9C4B9]">
+              Perubahan terakhir gagal tersimpan ke database. Muat ulang halaman dan cek kembali datanya sebelum lanjut input.
+            </div>
+          )}
           {tab === "dashboard" && (
             <div>
               <h2 className="font-display text-xl font-semibold text-[#1C2B40] mb-4">Dashboard</h2>
@@ -540,7 +589,7 @@ export default function App() {
                       <tr key={p.id} className="border-t border-[#EFEBDF]">
                         <td className="px-4 py-2.5">{p.nama}</td>
                         <td className="px-4 py-2.5 text-[#6B6455]">{p.batch}</td>
-                        <td className="px-4 py-2.5 text-[#6B6455]">{SKEMA_LABEL[p.skema]}</td>
+                        <td className="px-4 py-2.5 text-[#6B6455]">{skemaMap[p.skema]?.nama || p.skema}</td>
                         <td className="px-4 py-2.5">
                           {editingTanggal === p.id ? (
                             <Input type="date" defaultValue={p.tanggal_mulai || ""} autoFocus
@@ -714,6 +763,50 @@ export default function App() {
             </div>
           )}
 
+          {tab === "program" && (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="font-display text-xl font-semibold text-[#1C2B40]">Program & Skema Cicilan</h2>
+                <Btn onClick={() => setEditingSkema({})}>+ Tambah Program</Btn>
+              </div>
+              <p className="text-sm text-[#6B6455] mb-4">Atur nominal tiap tahap cicilan per program. Program yang dibuat di sini langsung bisa dipilih saat menambah peserta. Mengubah nominal program akan mengubah perhitungan status semua peserta di program itu.</p>
+              <div className="bg-white border border-[#E4DFD3] rounded-lg overflow-x-auto">
+                <table className="w-full text-sm min-w-[640px]">
+                  <thead>
+                    <tr className="text-left text-xs text-[#8A8372] uppercase border-b border-[#E4DFD3]">
+                      <th className="px-4 py-2.5">Program</th><th className="px-4 py-2.5">Tahap</th><th className="px-4 py-2.5">Total Biaya</th><th className="px-4 py-2.5">Jarak Tahap</th><th className="px-4 py-2.5">Peserta</th><th className="px-4 py-2.5"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {skemaList.map((sk) => {
+                      const used = pesertaList.filter((p) => p.skema === sk.id).length;
+                      return (
+                        <tr key={sk.id} className="border-t border-[#EFEBDF] align-top">
+                          <td className="px-4 py-2.5">
+                            <div className="font-medium">{sk.nama}</div>
+                            <div className="text-xs text-[#8A8372] mt-0.5">{sk.tahap.map((n) => fmtRp(n)).join(" · ")}</div>
+                          </td>
+                          <td className="px-4 py-2.5">{sk.tahap.length}x</td>
+                          <td className="px-4 py-2.5">{fmtRp(sk.tahap.reduce((a, b) => a + (Number(b) || 0), 0))}</td>
+                          <td className="px-4 py-2.5">{sk.interval || 1} bulan</td>
+                          <td className="px-4 py-2.5">{used}</td>
+                          <td className="px-4 py-2.5 whitespace-nowrap">
+                            <button onClick={() => setEditingSkema(sk)} className="text-xs text-[#1C2B40] hover:underline mr-3">Edit</button>
+                            {used === 0 ? (
+                              <button onClick={() => setConfirmDelete({ type: "skema", id: sk.id, label: sk.nama })} className="text-xs text-[#A6402F] hover:underline">Hapus</button>
+                            ) : (
+                              <span className="text-xs text-[#8A8372]">dipakai peserta</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {tab === "pengaturan" && (
             <div>
               <h2 className="font-display text-xl font-semibold text-[#1C2B40] mb-4">Pengaturan</h2>
@@ -733,7 +826,7 @@ export default function App() {
       {/* Modals */}
       {addingPeserta && (
         <Modal title="Tambah Peserta" onClose={() => setAddingPeserta(false)}>
-          <PesertaForm onSubmit={addPeserta} onCancel={() => setAddingPeserta(false)} />
+          <PesertaForm skemaList={skemaList} onSubmit={addPeserta} onCancel={() => setAddingPeserta(false)} />
         </Modal>
       )}
       {addingLog && (
@@ -743,7 +836,7 @@ export default function App() {
       )}
       {editingPeserta && (
         <Modal title="Edit Peserta" onClose={() => setEditingPeserta(null)}>
-          <PesertaForm initial={editingPeserta} onSubmit={(data) => updatePeserta(editingPeserta.id, data)} onCancel={() => setEditingPeserta(null)} />
+          <PesertaForm skemaList={skemaList} initial={editingPeserta} onSubmit={(data) => updatePeserta(editingPeserta.id, data)} onCancel={() => setEditingPeserta(null)} />
         </Modal>
       )}
       {editingLog && (
@@ -755,9 +848,14 @@ export default function App() {
         <Modal title="Hapus Data?" onClose={() => setConfirmDelete(null)}>
           <p className="text-sm text-[#1C2B40] mb-4">Yakin mau hapus <span className="font-medium">{confirmDelete.label}</span>? Aksi ini tidak bisa dibatalkan.</p>
           <div className="flex gap-2">
-            <Btn variant="danger" onClick={() => (confirmDelete.type === "peserta" ? deletePeserta(confirmDelete.id) : deleteLog(confirmDelete.id))}>Ya, Hapus</Btn>
+            <Btn variant="danger" onClick={() => (confirmDelete.type === "peserta" ? deletePeserta(confirmDelete.id) : confirmDelete.type === "skema" ? deleteSkema(confirmDelete.id) : deleteLog(confirmDelete.id))}>Ya, Hapus</Btn>
             <Btn variant="ghost" onClick={() => setConfirmDelete(null)}>Batal</Btn>
           </div>
+        </Modal>
+      )}
+      {editingSkema && (
+        <Modal title={editingSkema.id ? "Edit Program" : "Tambah Program"} onClose={() => setEditingSkema(null)} wide>
+          <SkemaForm initial={editingSkema} onSubmit={saveSkema} onCancel={() => setEditingSkema(null)} />
         </Modal>
       )}
       {pickingInvoice && (
@@ -794,11 +892,11 @@ export default function App() {
 
 /* ============================== FORMS ============================== */
 
-function PesertaForm({ onSubmit, onCancel, initial }) {
+function PesertaForm({ onSubmit, onCancel, initial, skemaList }) {
   const [nama, setNama] = useState(initial?.nama || "");
   const [wa, setWa] = useState(initial?.wa || "");
   const [batch, setBatch] = useState(initial?.batch || "");
-  const [skema, setSkema] = useState(initial?.skema || "STD");
+  const [skema, setSkema] = useState(initial?.skema || skemaList[0]?.id || "");
   const [tanggalMulai, setTanggalMulai] = useState(initial?.tanggal_mulai || "");
 
   return (
@@ -806,15 +904,81 @@ function PesertaForm({ onSubmit, onCancel, initial }) {
       <div><label className="text-xs text-[#6B6455] block mb-1">Nama Peserta</label><Input value={nama} onChange={(e) => setNama(e.target.value)} required /></div>
       <div><label className="text-xs text-[#6B6455] block mb-1">No. WhatsApp</label><Input value={wa} onChange={(e) => setWa(e.target.value)} /></div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Batch / Kategori</label><Input value={batch} onChange={(e) => setBatch(e.target.value)} /></div>
-      <div><label className="text-xs text-[#6B6455] block mb-1">Skema Cicilan</label>
+      <div><label className="text-xs text-[#6B6455] block mb-1">Program / Skema Cicilan</label>
         <Select value={skema} onChange={(e) => setSkema(e.target.value)}>
-          <option value="STD">Standar (8 tahap)</option>
-          <option value="SB5">Sertifikasi Batch 5 (4 tahap)</option>
+          {skemaList.map((sk) => <option key={sk.id} value={sk.id}>{sk.nama}</option>)}
         </Select>
       </div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal Mulai (opsional)</label><Input type="date" value={tanggalMulai} onChange={(e) => setTanggalMulai(e.target.value)} /></div>
       <div className="flex gap-2 pt-2">
         <Btn type="submit">Simpan</Btn>
+        <Btn type="button" variant="ghost" onClick={onCancel}>Batal</Btn>
+      </div>
+    </form>
+  );
+}
+
+function SkemaForm({ initial, onSubmit, onCancel }) {
+  const [nama, setNama] = useState(initial.nama || "");
+  const [interval, setIntervalBulan] = useState(initial.interval || 1);
+  const [tahap, setTahap] = useState(initial.tahap && initial.tahap.length ? initial.tahap.map(String) : [""]);
+  const [totalBagi, setTotalBagi] = useState("");
+  const [nBagi, setNBagi] = useState("");
+  const total = tahap.reduce((a, n) => a + (Number(n) || 0), 0);
+
+  function bagiRata() {
+    const n = Math.floor(Number(nBagi));
+    const t = Number(totalBagi);
+    if (!(n > 0) || !(t > 0)) return;
+    const base = Math.floor(t / n);
+    const sisa = t - base * n;
+    setTahap(Array.from({ length: n }, (_, i) => String(i === 0 ? base + sisa : base)));
+  }
+
+  return (
+    <form onSubmit={(e) => {
+      e.preventDefault();
+      const nums = tahap.map((n) => Number(n)).filter((n) => n > 0);
+      if (!nama.trim() || nums.length === 0) return;
+      onSubmit({ nama: nama.trim(), interval: Number(interval) > 0 ? Number(interval) : 1, tahap: nums });
+    }} className="space-y-4">
+      {initial.id && (
+        <div className="text-xs px-3 py-2 rounded-md bg-[#F7F0DE] text-[#8A6A1F] border border-[#E9D8A6]">Perubahan nominal berlaku untuk semua peserta di program ini dan langsung memengaruhi status LUNAS/AMAN/NUNGGAK mereka.</div>
+      )}
+      <div className="grid grid-cols-3 gap-3">
+        <div className="col-span-2"><label className="text-xs text-[#6B6455] block mb-1">Nama Program</label><Input value={nama} onChange={(e) => setNama(e.target.value)} placeholder="mis. Caregiver Jepang Batch 6" required /></div>
+        <div><label className="text-xs text-[#6B6455] block mb-1">Jarak antar tahap (bulan)</label><Input type="number" min="1" value={interval} onChange={(e) => setIntervalBulan(e.target.value)} /></div>
+      </div>
+
+      <div className="rounded-md border border-[#E4DFD3] bg-white p-3">
+        <div className="text-xs text-[#6B6455] mb-2">Bagi rata otomatis (opsional)</div>
+        <div className="flex gap-2 items-center flex-wrap">
+          <div className="w-40"><Input type="number" placeholder="Total biaya" value={totalBagi} onChange={(e) => setTotalBagi(e.target.value)} /></div>
+          <div className="w-28"><Input type="number" placeholder="Jml tahap" value={nBagi} onChange={(e) => setNBagi(e.target.value)} /></div>
+          <Btn variant="ghost" onClick={bagiRata}>Bagi Rata</Btn>
+        </div>
+      </div>
+
+      <div>
+        <label className="text-xs text-[#6B6455] block mb-1">Nominal per Tahap</label>
+        <div className="space-y-2">
+          {tahap.map((n, i) => (
+            <div key={i} className="flex gap-2 items-center">
+              <div className="w-20 text-sm text-[#6B6455]">Tahap {i + 1}</div>
+              <div className="flex-1"><Input type="number" value={n} onChange={(e) => setTahap(tahap.map((x, idx) => (idx === i ? e.target.value : x)))} /></div>
+              <button type="button" disabled={tahap.length === 1} onClick={() => setTahap(tahap.filter((_, idx) => idx !== i))} className="px-2 py-2 text-[#A6402F] disabled:opacity-30" title="Hapus tahap">×</button>
+            </div>
+          ))}
+        </div>
+        <button type="button" onClick={() => setTahap([...tahap, ""])} className="mt-2 text-xs text-[#1C2B40] hover:underline">+ Tambah tahap</button>
+      </div>
+
+      <div className="flex justify-between items-center border-t border-[#E4DFD3] pt-3 text-sm">
+        <span className="text-[#6B6455]">Total Biaya Program</span>
+        <span className="font-display font-semibold text-lg">{fmtRp(total)}</span>
+      </div>
+      <div className="flex gap-2">
+        <Btn type="submit" disabled={total <= 0 || !nama.trim()}>Simpan Program</Btn>
         <Btn type="button" variant="ghost" onClick={onCancel}>Batal</Btn>
       </div>
     </form>
