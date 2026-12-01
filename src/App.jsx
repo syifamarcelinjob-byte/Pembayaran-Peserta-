@@ -23,52 +23,113 @@ const fmtTanggal = (s) => {
 };
 const today = () => new Date();
 
-function cumulativeAt(map, id, tahap) {
-  const arr = map[id]?.tahap || [];
-  let sum = 0;
-  for (let i = 0; i < tahap && i < arr.length; i++) sum += Number(arr[i]) || 0;
-  return sum;
+// Satu tahap = { nominal, offset (bulan setelah tahap sebelumnya), manual (tanggal ditentukan per peserta), label }.
+// Data lama berupa angka biasa tetap terbaca (jarak mengikuti sk.interval).
+function normTahap(sk) {
+  const iv = Number(sk?.interval) > 0 ? Number(sk.interval) : 1;
+  return (sk?.tahap || []).map((t, i) => {
+    if (t && typeof t === "object") {
+      return { nominal: Number(t.nominal) || 0, offset: i === 0 ? 0 : (Number(t.offset) >= 0 ? Number(t.offset) : 1), manual: i > 0 && !!t.manual, label: t.label || "" };
+    }
+    return { nominal: Number(t) || 0, offset: i === 0 ? 0 : iv, manual: false, label: "" };
+  });
 }
 function totalBiayaSkema(map, id) {
-  return (map[id]?.tahap || []).reduce((a, b) => a + (Number(b) || 0), 0);
+  return normTahap(map[id]).reduce((a, t) => a + t.nominal, 0);
 }
-function monthsBetween(startStr, end) {
-  const start = new Date(startStr + "T00:00:00");
-  let m = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-  if (end.getDate() < start.getDate()) m -= 1;
-  return m;
+function parseDate(str) {
+  return str ? new Date(str + "T00:00:00") : null;
 }
-function currentTahap(map, peserta, ref) {
-  if (!peserta.tanggal_mulai) return null;
-  const sk = map[peserta.skema];
-  const maxT = (sk?.tahap || []).length;
-  const interval = Number(sk?.interval) > 0 ? Number(sk.interval) : 1;
-  const m = monthsBetween(peserta.tanggal_mulai, ref);
-  return Math.min(maxT, Math.max(1, Math.floor(m / interval) + 1));
+function addMonthsDate(d, n) {
+  const day = d.getDate();
+  const r = new Date(d.getFullYear(), d.getMonth() + n, 1);
+  const last = new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate();
+  r.setDate(Math.min(day, last));
+  return r;
+}
+// Tanggal jatuh tempo tiap tahap untuk satu peserta (null = belum bisa ditentukan).
+function dueDates(sk, peserta) {
+  const out = [];
+  let prev = null;
+  normTahap(sk).forEach((t, i) => {
+    let d = null;
+    if (i === 0) d = parseDate(peserta.tanggal_mulai);
+    else if (t.manual) d = parseDate(peserta.tanggal_tahap && peserta.tanggal_tahap[i]);
+    else d = prev ? addMonthsDate(prev, t.offset) : null;
+    out.push(d);
+    prev = d;
+  });
+  return out;
+}
+function normNama(x) {
+  return String(x || "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 function totalTerbayar(nama, logs) {
-  return logs.filter((l) => l.nama === nama).reduce((a, l) => a + (Number(l.nominal) || 0), 0);
+  return logs.filter((l) => normNama(l.nama) === normNama(nama)).reduce((a, l) => a + (Number(l.nominal) || 0), 0);
+}
+// Peringatan tanggal yang tidak masuk akal (salah ketik tahun, dsb). Hanya peringatan, tidak memblokir.
+function cekTanggal(str, mode) {
+  if (!str) return "";
+  const d = parseDate(str);
+  if (!d || isNaN(d.getTime())) return "Tanggal tidak valid.";
+  const hari = Math.round((d - new Date(new Date().toDateString())) / 86400000);
+  if (mode === "pembayaran") {
+    if (hari > 0) return "Tanggal ada di masa depan. Pastikan ini benar.";
+    if (hari < -365) return "Tanggal lebih dari setahun yang lalu. Pastikan ini benar.";
+    return "";
+  }
+  if (d.getFullYear() < 2020) return "Tahun " + d.getFullYear() + " tidak biasa, periksa lagi.";
+  if (hari > 366) return "Tanggal lebih dari setahun ke depan. Pastikan tidak salah ketik tahun.";
+  if (hari < -1095) return "Tanggal lebih dari 3 tahun yang lalu. Pastikan tidak salah ketik tahun.";
+  return "";
+}
+function cekWa(str) {
+  const n = String(str || "").replace(/[\s-]/g, "");
+  if (!n) return "";
+  return /^(\+?62|0)8\d{7,12}$/.test(n) ? "" : "Format nomor WhatsApp tidak biasa (contoh: 081234567890).";
+}
+function stable(v) {
+  if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
+  if (v && typeof v === "object") return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
+  return JSON.stringify(v);
 }
 function computeStatus(map, peserta, logs, ref) {
   const terbayar = totalTerbayar(peserta.nama, logs);
-  if (!map[peserta.skema]) {
-    return { label: "PROGRAM?", kind: "warn", terbayar, totalBiaya: 0, seharusnya: null, selisih: null, tahap: null };
+  const sk = map[peserta.skema];
+  if (!sk) {
+    return { label: "PROGRAM?", kind: "warn", terbayar, totalBiaya: 0, seharusnya: null, selisih: null, tahap: null, menunggu: null };
   }
-  const totalBiaya = totalBiayaSkema(map, peserta.skema);
+  const tahapList = normTahap(sk);
+  const totalBiaya = tahapList.reduce((a, t) => a + t.nominal, 0);
   if (terbayar >= totalBiaya) {
-    return { label: "LUNAS", kind: "lunas", terbayar, totalBiaya, seharusnya: totalBiaya, selisih: terbayar - totalBiaya, tahap: map[peserta.skema].tahap.length };
+    return { label: "LUNAS", kind: "lunas", terbayar, totalBiaya, seharusnya: totalBiaya, selisih: terbayar - totalBiaya, tahap: tahapList.length, menunggu: null };
   }
-  const tahap = currentTahap(map, peserta, ref);
-  if (tahap === null) {
-    return { label: "ISI TANGGAL", kind: "warn", terbayar, totalBiaya, seharusnya: null, selisih: null, tahap: null };
+  if (!peserta.tanggal_mulai) {
+    return { label: "ISI TANGGAL", kind: "warn", terbayar, totalBiaya, seharusnya: null, selisih: null, tahap: null, menunggu: null };
   }
-  const seharusnya = cumulativeAt(map, peserta.skema, tahap);
+  const dues = dueDates(sk, peserta);
+  let seharusnya = 0;
+  let tahap = 1;
+  tahapList.forEach((t, i) => {
+    if (i === 0 || (dues[i] && dues[i] <= ref)) { seharusnya += t.nominal; tahap = i + 1; }
+  });
+  const idxMenunggu = dues.findIndex((d, i) => i > 0 && d === null);
+  const menunggu = idxMenunggu >= 0 ? { n: idxMenunggu + 1, label: tahapList[idxMenunggu].label } : null;
   const selisih = terbayar - seharusnya;
   return {
     label: selisih >= 0 ? "AMAN" : "NUNGGAK",
     kind: selisih >= 0 ? "aman" : "nunggak",
-    terbayar, totalBiaya, seharusnya, selisih, tahap,
+    terbayar, totalBiaya, seharusnya, selisih, tahap, menunggu,
   };
+}
+function ringkasJadwal(sk) {
+  const t = normTahap(sk);
+  const manualN = t.filter((x) => x.manual).length;
+  const offs = t.slice(1).filter((x) => !x.manual).map((x) => x.offset);
+  let teks = "Tahap 1 saat mulai";
+  if (offs.length) teks = offs.every((o) => o === offs[0]) ? `Tiap ${offs[0]} bulan` : "Jarak bervariasi";
+  if (manualN) teks += ` · ${manualN} tanggal per peserta`;
+  return teks;
 }
 
 const SATUAN = ["", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan", "sepuluh", "sebelas"];
@@ -108,19 +169,34 @@ function yyyymm(dateStr) {
 
 /* ============================== STORAGE HOOK ============================== */
 
-function useCloudState(key, initial) {
+/* ---- STORAGE (Supabase) ---- */
+async function storageRead(key) {
+  const { data, error } = await supabase.from("kv_store").select("value").eq("key", key).maybeSingle();
+  if (error) throw error;
+  return data && data.value !== undefined ? data.value : null;
+}
+async function storageWrite(key, value) {
+  const { error } = await supabase.from("kv_store").upsert({ key, value, updated_at: new Date().toISOString() });
+  if (error) throw error;
+}
+/* ---- HOOK ---- */
+function useSharedState(key, initial) {
   const [value, setValue] = useState(initial);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const known = useRef(null); // sidik jari data terakhir yang diketahui dari server
+  const conflictTimer = useRef(null);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const { data, error } = await supabase.from("kv_store").select("value").eq("key", key).maybeSingle();
+        const v = await storageRead(key);
         if (!cancelled) {
-          if (error) setFailed(true);
-          else if (data && data.value !== null && data.value !== undefined) setValue(data.value);
+          known.current = v === null ? null : stable(v);
+          if (v !== null) setValue(v);
         }
       } catch (e) {
         if (!cancelled) setFailed(true);
@@ -129,16 +205,50 @@ function useCloudState(key, initial) {
     })();
     return () => { cancelled = true; };
   }, [key]);
+
+  // Saat tab dibuka lagi, ambil data terbaru supaya tidak bekerja di atas data basi.
+  useEffect(() => {
+    const onVisible = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const v = await storageRead(key);
+        const st = v === null ? null : stable(v);
+        if (st !== known.current) {
+          known.current = st;
+          if (v !== null) setValue(v);
+        }
+      } catch (e) { /* abaikan, coba lagi nanti */ }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [key]);
+
+  // Menyimpan. Kalau ternyata orang lain sudah mengubah data ini sejak terakhir dimuat,
+  // jangan menimpa: tampilkan data terbaru dan minta pengguna mengulang inputnya.
   const persist = async (next) => {
-    setValue(next);
     try {
-      const { error } = await supabase.from("kv_store").upsert({ key, value: next, updated_at: new Date().toISOString() });
-      setSaveError(!!error);
+      const current = await storageRead(key);
+      const st = current === null ? null : stable(current);
+      if (st !== known.current) {
+        known.current = st;
+        if (current !== null) setValue(current);
+        setConflict(true);
+        clearTimeout(conflictTimer.current);
+        conflictTimer.current = setTimeout(() => setConflict(false), 20000);
+        return false;
+      }
+      await storageWrite(key, next);
+      known.current = stable(next);
+      setValue(next);
+      setSaveError(false);
+      setConflict(false);
+      return true;
     } catch (e) {
       setSaveError(true);
+      return false;
     }
   };
-  return [value, persist, loaded, failed, saveError];
+  return [value, persist, loaded, failed, saveError, conflict];
 }
 
 /* ============================== UI ATOMS ============================== */
@@ -254,12 +364,12 @@ function Letterhead({ children, docLabel, docNo, docDate }) {
 
 export default function App() {
   const [unlocked, setUnlocked] = useState(false);
-  const [config, setConfig, configLoaded, configFailed, configSaveErr] = useCloudState("app-config", { accessCode: "" });
-  const [peserta, setPeserta, pesertaLoaded, pesertaFailed, pesertaSaveErr] = useCloudState("peserta-list", null);
-  const [logs, setLogs, logsLoaded, logsFailed, logsSaveErr] = useCloudState("log-pembayaran", null);
-  const [invoices, setInvoices, invLoaded, invFailed, invSaveErr] = useCloudState("invoice-history", []);
-  const [kwitansiHist, setKwitansiHist, kwLoaded, kwFailed, kwSaveErr] = useCloudState("kwitansi-history", []);
-  const [skemaData, setSkemaData, skemaLoaded, skemaFailed, skemaSaveErr] = useCloudState("skema-list", null);
+  const [config, setConfig, configLoaded, configFailed, configSaveErr, configConflict] = useSharedState("app-config", { accessCode: "" });
+  const [peserta, setPeserta, pesertaLoaded, pesertaFailed, pesertaSaveErr, pesertaConflict] = useSharedState("peserta-list", null);
+  const [logs, setLogs, logsLoaded, logsFailed, logsSaveErr, logsConflict] = useSharedState("log-pembayaran", null);
+  const [invoices, setInvoices, invLoaded, invFailed, invSaveErr, invConflict] = useSharedState("invoice-history", []);
+  const [kwitansiHist, setKwitansiHist, kwLoaded, kwFailed, kwSaveErr, kwConflict] = useSharedState("kwitansi-history", []);
+  const [skemaData, setSkemaData, skemaLoaded, skemaFailed, skemaSaveErr, skemaConflict] = useSharedState("skema-list", null);
   const [codeInput, setCodeInput] = useState("");
   const [newCode, setNewCode] = useState("");
   const [error, setError] = useState("");
@@ -276,10 +386,15 @@ export default function App() {
   const [pickingInvoice, setPickingInvoice] = useState(false);
   const [draftKwitansi, setDraftKwitansi] = useState(null);
   const [editingSkema, setEditingSkema] = useState(null); // {} = program baru, {id,...} = edit
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [undoInfo, setUndoInfo] = useState(null);
+  const busyRef = useRef(false);
 
   const ready = configLoaded && pesertaLoaded && logsLoaded && invLoaded && kwLoaded && skemaLoaded;
   const anyFailed = configFailed || pesertaFailed || logsFailed || invFailed || kwFailed || skemaFailed;
   const anySaveErr = configSaveErr || pesertaSaveErr || logsSaveErr || invSaveErr || kwSaveErr || skemaSaveErr;
+  const anyConflict = configConflict || pesertaConflict || logsConflict || invConflict || kwConflict || skemaConflict;
 
   // seed data on first load (hanya kalau database terbaca normal tapi memang masih kosong)
   useEffect(() => {
@@ -288,6 +403,13 @@ export default function App() {
     if (logs === null) setLogs(LOG_SEED);
     if (skemaData === null) setSkemaData(DEFAULT_SKEMA);
   }, [ready]); // eslint-disable-line
+
+  // Tombol "Batalkan" hanya berlaku sebentar, supaya tidak menimpa perubahan orang lain di kemudian hari.
+  useEffect(() => {
+    if (!undoInfo) return;
+    const t = setTimeout(() => setUndoInfo(null), 90000);
+    return () => clearTimeout(t);
+  }, [undoInfo]);
 
   const pesertaList = peserta || [];
   const logList = logs || [];
@@ -319,54 +441,124 @@ export default function App() {
     if (codeInput === config.accessCode) { setUnlocked(true); setError(""); }
     else setError("Kode akses salah.");
   }
-  function handleSetInitialCode(e) {
+  async function handleSetInitialCode(e) {
     e.preventDefault();
     if (newCode.trim().length < 4) { setError("Kode minimal 4 karakter."); return; }
-    setConfig({ accessCode: newCode.trim() });
-    setUnlocked(true);
-    setError("");
+    const ok = await setConfig({ accessCode: newCode.trim() });
+    if (ok) { setUnlocked(true); setError(""); }
+    else setError("Kode akses gagal tersimpan. Periksa koneksi lalu coba lagi.");
   }
+  // Semua aksi tulis lewat run(): cegah klik ganda dan jangan tutup form kalau penyimpanan gagal.
+  async function run(fn) {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setSaving(true);
+    try { return await fn(); } finally { busyRef.current = false; setSaving(false); }
+  }
+  function snap(label, note, keys) {
+    setUndoInfo({ label, note: note || "", keys: keys || { peserta: true }, peserta: pesertaList, logs: logList, skema: skemaList });
+  }
+  async function undo() {
+    if (!undoInfo) return;
+    const u = undoInfo;
+    await run(async () => {
+      let ok = true;
+      if (ok && u.keys.peserta) ok = await setPeserta(u.peserta);
+      if (ok && u.keys.logs) ok = await setLogs(u.logs);
+      if (ok && u.keys.skema) ok = await setSkemaData(u.skema);
+      if (ok) setUndoInfo(null);
+    });
+  }
+
   function addPeserta(data) {
-    const next = [...pesertaList, { id: "p" + Date.now(), total_biaya: totalBiayaSkema(skemaMap, data.skema), ...data }];
-    setPeserta(next);
-    setAddingPeserta(false);
+    return run(async () => {
+      const nama = data.nama.trim();
+      const next = [...pesertaList, { id: "p" + Date.now(), total_biaya: totalBiayaSkema(skemaMap, data.skema), ...data, nama }];
+      if (await setPeserta(next)) { snap('Peserta "' + nama + '" ditambahkan'); setAddingPeserta(false); }
+    });
   }
   function updatePeserta(id, data) {
-    setPeserta(pesertaList.map((p) => (p.id === id ? { ...p, ...data, total_biaya: totalBiayaSkema(skemaMap, data.skema) } : p)));
-    setEditingPeserta(null);
+    return run(async () => {
+      const old = pesertaList.find((p) => p.id === id);
+      if (!old) return;
+      const nama = data.nama.trim();
+      const renamed = old.nama !== nama;
+      // Pembayaran terhubung lewat nama, jadi kalau nama diubah, catatan pembayarannya ikut diperbarui.
+      if (renamed) {
+        const okLogs = await setLogs(logList.map((l) => (normNama(l.nama) === normNama(old.nama) ? { ...l, nama } : l)));
+        if (!okLogs) return;
+      }
+      const ok = await setPeserta(pesertaList.map((p) => (p.id === id ? { ...p, ...data, nama, total_biaya: totalBiayaSkema(skemaMap, data.skema) } : p)));
+      if (ok) {
+        snap('Data "' + nama + '" diperbarui', renamed ? "Nama diubah; catatan pembayarannya ikut diperbarui." : "", renamed ? { peserta: true, logs: true } : { peserta: true });
+        setEditingPeserta(null);
+      } else if (renamed) {
+        await setLogs(logList); // kembalikan supaya nama di pembayaran tidak terpisah dari peserta
+      }
+    });
   }
   function deletePeserta(id) {
-    setPeserta(pesertaList.filter((p) => p.id !== id));
-    setConfirmDelete(null);
+    return run(async () => {
+      const p = pesertaList.find((x) => x.id === id);
+      if (await setPeserta(pesertaList.filter((x) => x.id !== id))) { snap('Peserta "' + (p ? p.nama : "") + '" dihapus'); setConfirmDelete(null); }
+    });
   }
   function saveSkema(data) {
-    if (editingSkema && editingSkema.id) {
-      setSkemaData(skemaList.map((sk) => (sk.id === editingSkema.id ? { ...sk, ...data } : sk)));
-    } else {
-      setSkemaData([...skemaList, { id: "S" + Date.now(), ...data }]);
-    }
-    setEditingSkema(null);
+    return run(async () => {
+      const edit = editingSkema && editingSkema.id;
+      const next = edit
+        ? skemaList.map((sk) => (sk.id === editingSkema.id ? { ...sk, ...data } : sk))
+        : [...skemaList, { id: "S" + Date.now(), ...data }];
+      if (await setSkemaData(next)) { snap(edit ? 'Program "' + data.nama + '" diperbarui' : 'Program "' + data.nama + '" ditambahkan', "", { skema: true }); setEditingSkema(null); }
+    });
   }
   function deleteSkema(id) {
-    setSkemaData(skemaList.filter((sk) => sk.id !== id));
-    setConfirmDelete(null);
+    return run(async () => {
+      const sk = skemaList.find((x) => x.id === id);
+      if (await setSkemaData(skemaList.filter((x) => x.id !== id))) { snap('Program "' + (sk ? sk.nama : "") + '" dihapus', "", { skema: true }); setConfirmDelete(null); }
+    });
   }
   function updateTanggalMulai(id, tanggal) {
-    setPeserta(pesertaList.map((p) => (p.id === id ? { ...p, tanggal_mulai: tanggal } : p)));
-    setEditingTanggal(null);
+    const p = pesertaList.find((x) => x.id === id);
+    if (!p || (p.tanggal_mulai || "") === tanggal) { setEditingTanggal(null); return Promise.resolve(); }
+    return run(async () => {
+      if (await setPeserta(pesertaList.map((x) => (x.id === id ? { ...x, tanggal_mulai: tanggal } : x)))) {
+        snap('Tanggal mulai "' + p.nama + '" diubah', cekTanggal(tanggal));
+        setEditingTanggal(null);
+      }
+    });
+  }
+  function applyBulk(field, tanggal, ids) {
+    return run(async () => {
+      const idSet = new Set(ids);
+      const next = pesertaList.map((p) => {
+        if (!idSet.has(p.id)) return p;
+        if (field === "mulai") return { ...p, tanggal_mulai: tanggal };
+        const i = Number(field.slice(2));
+        return { ...p, tanggal_tahap: { ...(p.tanggal_tahap || {}), [i]: tanggal } };
+      });
+      if (await setPeserta(next)) { snap("Tanggal diisi untuk " + ids.length + " peserta", cekTanggal(tanggal)); setBulkOpen(false); }
+    });
   }
   function addLog(data) {
-    const next = [...logList, { id: "l" + Date.now(), ...data, nominal: Number(data.nominal) }];
-    setLogs(next);
-    setAddingLog(false);
+    return run(async () => {
+      const next = [...logList, { id: "l" + Date.now(), ...data, nominal: Number(data.nominal) }];
+      if (await setLogs(next)) { snap("Pembayaran " + fmtRp(data.nominal) + " dari " + data.nama + " dicatat", "", { logs: true }); setAddingLog(false); }
+    });
   }
   function updateLog(id, data) {
-    setLogs(logList.map((l) => (l.id === id ? { ...l, ...data, nominal: Number(data.nominal) } : l)));
-    setEditingLog(null);
+    return run(async () => {
+      if (await setLogs(logList.map((l) => (l.id === id ? { ...l, ...data, nominal: Number(data.nominal) } : l)))) {
+        snap("Pembayaran " + data.nama + " diperbarui", "", { logs: true });
+        setEditingLog(null);
+      }
+    });
   }
   function deleteLog(id) {
-    setLogs(logList.filter((l) => l.id !== id));
-    setConfirmDelete(null);
+    return run(async () => {
+      const l = logList.find((x) => x.id === id);
+      if (await setLogs(logList.filter((x) => x.id !== id))) { snap("Pembayaran " + (l ? l.nama + " " + fmtRp(l.nominal) : "") + " dihapus", "", { logs: true }); setConfirmDelete(null); }
+    });
   }
   function waLink(nomor, text) {
     let n = (nomor || "").replace(/\D/g, "");
@@ -397,9 +589,9 @@ export default function App() {
     const items = (draft.items || []).map((it) => ({ deskripsi: it.deskripsi, nominal: Number(it.nominal) || 0 }));
     const total = items.reduce((a, it) => a + it.nominal, 0);
     const data = { nomor, nama: draft.nama, batch: draft.batch, tanggal: draft.tanggal, tahap: draft.tahap, items, deskripsi: items[0]?.deskripsi || "", nominal: total };
-    setInvoices([...invoices, data]);
-    setPreviewDoc({ type: "invoice", data });
-    setDraftInvoice(null);
+    return run(async () => {
+      if (await setInvoices([...invoices, data])) { setPreviewDoc({ type: "invoice", data }); setDraftInvoice(null); }
+    });
   }
   function openKwitansiDraft(log) {
     setDraftKwitansi({
@@ -410,9 +602,9 @@ export default function App() {
   function confirmKwitansi(draft) {
     const nomor = `KWT-${yyyymm(draft.tanggal)}-${seq3(kwitansiHist.length + 1)}`;
     const data = { nomor, ...draft, nominal: Number(draft.nominal) };
-    setKwitansiHist([...kwitansiHist, data]);
-    setPreviewDoc({ type: "kwitansi", data });
-    setDraftKwitansi(null);
+    return run(async () => {
+      if (await setKwitansiHist([...kwitansiHist, data])) { setPreviewDoc({ type: "kwitansi", data }); setDraftKwitansi(null); }
+    });
   }
 
   const kwitansiDone = new Set(kwitansiHist.map((k) => k.logId));
@@ -509,6 +701,24 @@ export default function App() {
 
         {/* Main */}
         <div className="flex-1 p-6 max-w-5xl">
+          {anyConflict && (
+            <div className="mb-4 px-4 py-3 rounded-md bg-[#F7F0DE] text-[#8A6A1F] text-sm border border-[#E9D8A6]">
+              Data baru saja diubah oleh pengguna lain, jadi perubahan terakhirmu <span className="font-medium">belum tersimpan</span>. Tampilan sudah diperbarui ke data terbaru. Cek lalu ulangi inputnya.
+            </div>
+          )}
+          {saving && <div className="mb-3 text-xs text-[#8A8372]">Menyimpan…</div>}
+          {undoInfo && !saving && (
+            <div className="mb-4 px-4 py-3 rounded-md bg-[#E7EFE6] text-[#3F6B4C] text-sm border border-[#BFD8C2] flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <span>✓ {undoInfo.label}</span>
+                {undoInfo.note && <span className="block text-xs text-[#8A6A1F] mt-0.5">⚠ {undoInfo.note}</span>}
+              </div>
+              <div className="flex gap-3 items-center">
+                <button onClick={undo} className="font-medium underline">Batalkan</button>
+                <button onClick={() => setUndoInfo(null)} className="text-lg leading-none" title="Tutup">×</button>
+              </div>
+            </div>
+          )}
           {anySaveErr && (
             <div className="mb-4 px-4 py-3 rounded-md bg-[#F7E8E4] text-[#A6402F] text-sm border border-[#E9C4B9]">
               Perubahan terakhir gagal tersimpan ke database. Muat ulang halaman dan cek kembali datanya sebelum lanjut input.
@@ -550,6 +760,28 @@ export default function App() {
                 )}
               </div>
 
+              {rows.some((r) => r.s.menunggu) && (
+                <div className="bg-white border border-[#E4DFD3] rounded-lg mb-6">
+                  <div className="px-5 py-3 border-b border-[#E4DFD3] flex items-center justify-between">
+                    <span className="font-display font-semibold text-[#1C2B40]">Menunggu Tanggal Tahap</span>
+                    <button onClick={() => { setTab("peserta"); setBulkOpen(true); }} className="text-xs text-[#1C2B40] hover:underline">Isi massal</button>
+                  </div>
+                  <div className="px-5 py-2 text-xs text-[#8A6A1F] bg-[#FBF7EA]">Tagihan peserta di bawah ini belum dihitung penuh karena tanggal tahapnya belum diisi.</div>
+                  <table className="w-full text-sm">
+                    <tbody>
+                      {rows.filter((r) => r.s.menunggu).map(({ p, s }) => (
+                        <tr key={p.id} className="border-t border-[#EFEBDF]">
+                          <td className="px-5 py-2.5">{p.nama}</td>
+                          <td className="px-5 py-2.5 text-[#6B6455]">{p.batch}</td>
+                          <td className="px-5 py-2.5 text-[#8A6A1F]">{s.menunggu.label || "Tahap " + s.menunggu.n}</td>
+                          <td className="px-5 py-2.5 text-right"><Btn variant="ghost" onClick={() => setEditingPeserta(p)}>Isi Tanggal</Btn></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
               <div className="bg-white border border-[#E4DFD3] rounded-lg">
                 <div className="px-5 py-3 border-b border-[#E4DFD3] font-display font-semibold text-[#1C2B40]">Belum Isi Tanggal Mulai</div>
                 {warnRows.length === 0 ? (
@@ -575,7 +807,10 @@ export default function App() {
             <div>
               <div className="flex items-center justify-between mb-4">
                 <h2 className="font-display text-xl font-semibold text-[#1C2B40]">Data Peserta</h2>
-                <Btn onClick={() => setAddingPeserta(true)}>+ Tambah Peserta</Btn>
+                <div className="flex gap-2">
+                  <Btn variant="ghost" onClick={() => setBulkOpen(true)}>Isi Tanggal Massal</Btn>
+                  <Btn onClick={() => setAddingPeserta(true)}>+ Tambah Peserta</Btn>
+                </div>
               </div>
               <div className="bg-white border border-[#E4DFD3] rounded-lg overflow-x-auto">
                 <table className="w-full text-sm min-w-[720px]">
@@ -602,10 +837,22 @@ export default function App() {
                           )}
                         </td>
                         <td className="px-4 py-2.5">{fmtRp(s.terbayar)}</td>
-                        <td className="px-4 py-2.5"><Badge kind={s.kind}>{s.label}{s.kind === "nunggak" ? " " + fmtRp(-s.selisih) : ""}</Badge></td>
+                        <td className="px-4 py-2.5">
+                          <Badge kind={s.kind}>{s.label}{s.kind === "nunggak" ? " " + fmtRp(-s.selisih) : ""}</Badge>
+                          {s.menunggu && (
+                            <button onClick={() => setEditingPeserta(p)} className="block text-xs text-[#8A6A1F] hover:underline mt-1">
+                              Isi tanggal: {s.menunggu.label || "Tahap " + s.menunggu.n}
+                            </button>
+                          )}
+                        </td>
                         <td className="px-4 py-2.5 whitespace-nowrap">
                           <button onClick={() => setEditingPeserta(p)} className="text-xs text-[#1C2B40] hover:underline mr-3">Edit</button>
-                          <button onClick={() => setConfirmDelete({ type: "peserta", id: p.id, label: p.nama })} className="text-xs text-[#A6402F] hover:underline">Hapus</button>
+                          <button onClick={() => {
+                            const mine = logList.filter((l) => normNama(l.nama) === normNama(p.nama));
+                            const tot = mine.reduce((a, l) => a + (Number(l.nominal) || 0), 0);
+                            setConfirmDelete({ type: "peserta", id: p.id, label: p.nama, requireType: mine.length > 0,
+                              detail: mine.length > 0 ? "Peserta ini punya " + mine.length + " catatan pembayaran (" + fmtRp(tot) + "). Catatan itu tetap ada di Log Pembayaran tetapi tidak akan terhitung ke peserta mana pun." : "" });
+                          }} className="text-xs text-[#A6402F] hover:underline">Hapus</button>
                         </td>
                       </tr>
                     ))}
@@ -774,7 +1021,7 @@ export default function App() {
                 <table className="w-full text-sm min-w-[640px]">
                   <thead>
                     <tr className="text-left text-xs text-[#8A8372] uppercase border-b border-[#E4DFD3]">
-                      <th className="px-4 py-2.5">Program</th><th className="px-4 py-2.5">Tahap</th><th className="px-4 py-2.5">Total Biaya</th><th className="px-4 py-2.5">Jarak Tahap</th><th className="px-4 py-2.5">Peserta</th><th className="px-4 py-2.5"></th>
+                      <th className="px-4 py-2.5">Program</th><th className="px-4 py-2.5">Tahap</th><th className="px-4 py-2.5">Total Biaya</th><th className="px-4 py-2.5">Jadwal</th><th className="px-4 py-2.5">Peserta</th><th className="px-4 py-2.5"></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -784,11 +1031,11 @@ export default function App() {
                         <tr key={sk.id} className="border-t border-[#EFEBDF] align-top">
                           <td className="px-4 py-2.5">
                             <div className="font-medium">{sk.nama}</div>
-                            <div className="text-xs text-[#8A8372] mt-0.5">{sk.tahap.map((n) => fmtRp(n)).join(" · ")}</div>
+                            <div className="text-xs text-[#8A8372] mt-0.5">{normTahap(sk).map((t) => fmtRp(t.nominal)).join(" · ")}</div>
                           </td>
                           <td className="px-4 py-2.5">{sk.tahap.length}x</td>
-                          <td className="px-4 py-2.5">{fmtRp(sk.tahap.reduce((a, b) => a + (Number(b) || 0), 0))}</td>
-                          <td className="px-4 py-2.5">{sk.interval || 1} bulan</td>
+                          <td className="px-4 py-2.5">{fmtRp(normTahap(sk).reduce((a, t) => a + t.nominal, 0))}</td>
+                          <td className="px-4 py-2.5 text-[#6B6455]">{ringkasJadwal(sk)}</td>
                           <td className="px-4 py-2.5">{used}</td>
                           <td className="px-4 py-2.5 whitespace-nowrap">
                             <button onClick={() => setEditingSkema(sk)} className="text-xs text-[#1C2B40] hover:underline mr-3">Edit</button>
@@ -826,36 +1073,38 @@ export default function App() {
       {/* Modals */}
       {addingPeserta && (
         <Modal title="Tambah Peserta" onClose={() => setAddingPeserta(false)}>
-          <PesertaForm skemaList={skemaList} onSubmit={addPeserta} onCancel={() => setAddingPeserta(false)} />
+          <PesertaForm skemaList={skemaList} pesertaList={pesertaList} onSubmit={addPeserta} onCancel={() => setAddingPeserta(false)} />
         </Modal>
       )}
       {addingLog && (
         <Modal title="Catat Pembayaran" onClose={() => setAddingLog(false)}>
-          <LogForm pesertaList={pesertaList} onSubmit={addLog} onCancel={() => setAddingLog(false)} />
+          <LogForm pesertaList={pesertaList} logList={logList} skemaMap={skemaMap} kwitansiHist={kwitansiHist} onSubmit={addLog} onCancel={() => setAddingLog(false)} />
         </Modal>
       )}
       {editingPeserta && (
         <Modal title="Edit Peserta" onClose={() => setEditingPeserta(null)}>
-          <PesertaForm skemaList={skemaList} initial={editingPeserta} onSubmit={(data) => updatePeserta(editingPeserta.id, data)} onCancel={() => setEditingPeserta(null)} />
+          <PesertaForm skemaList={skemaList} pesertaList={pesertaList} initial={editingPeserta} onSubmit={(data) => updatePeserta(editingPeserta.id, data)} onCancel={() => setEditingPeserta(null)} />
         </Modal>
       )}
       {editingLog && (
         <Modal title="Edit Pembayaran" onClose={() => setEditingLog(null)}>
-          <LogForm pesertaList={pesertaList} initial={editingLog} onSubmit={(data) => updateLog(editingLog.id, data)} onCancel={() => setEditingLog(null)} />
+          <LogForm pesertaList={pesertaList} logList={logList} skemaMap={skemaMap} kwitansiHist={kwitansiHist} initial={editingLog} onSubmit={(data) => updateLog(editingLog.id, data)} onCancel={() => setEditingLog(null)} />
         </Modal>
       )}
       {confirmDelete && (
         <Modal title="Hapus Data?" onClose={() => setConfirmDelete(null)}>
-          <p className="text-sm text-[#1C2B40] mb-4">Yakin mau hapus <span className="font-medium">{confirmDelete.label}</span>? Aksi ini tidak bisa dibatalkan.</p>
-          <div className="flex gap-2">
-            <Btn variant="danger" onClick={() => (confirmDelete.type === "peserta" ? deletePeserta(confirmDelete.id) : confirmDelete.type === "skema" ? deleteSkema(confirmDelete.id) : deleteLog(confirmDelete.id))}>Ya, Hapus</Btn>
-            <Btn variant="ghost" onClick={() => setConfirmDelete(null)}>Batal</Btn>
-          </div>
+          <DeleteConfirm key={confirmDelete.id} info={confirmDelete} onCancel={() => setConfirmDelete(null)}
+            onConfirm={() => (confirmDelete.type === "peserta" ? deletePeserta(confirmDelete.id) : confirmDelete.type === "skema" ? deleteSkema(confirmDelete.id) : deleteLog(confirmDelete.id))} />
+        </Modal>
+      )}
+      {bulkOpen && (
+        <Modal title="Isi Tanggal Massal" onClose={() => setBulkOpen(false)} wide>
+          <BulkDateForm pesertaList={pesertaList} skemaMap={skemaMap} onApply={applyBulk} onCancel={() => setBulkOpen(false)} />
         </Modal>
       )}
       {editingSkema && (
         <Modal title={editingSkema.id ? "Edit Program" : "Tambah Program"} onClose={() => setEditingSkema(null)} wide>
-          <SkemaForm initial={editingSkema} onSubmit={saveSkema} onCancel={() => setEditingSkema(null)} />
+          <SkemaForm initial={editingSkema} jumlahPeserta={pesertaList.filter((p) => p.skema === editingSkema.id).length} onSubmit={saveSkema} onCancel={() => setEditingSkema(null)} />
         </Modal>
       )}
       {pickingInvoice && (
@@ -892,39 +1141,215 @@ export default function App() {
 
 /* ============================== FORMS ============================== */
 
-function PesertaForm({ onSubmit, onCancel, initial, skemaList }) {
+function Warn({ items }) {
+  const list = (items || []).filter(Boolean);
+  if (!list.length) return null;
+  return (
+    <div className="mt-1 text-xs px-3 py-2 rounded-md bg-[#F7F0DE] text-[#8A6A1F] border border-[#E9D8A6] space-y-0.5">
+      {list.map((t, i) => <div key={i}>⚠ {t}</div>)}
+    </div>
+  );
+}
+
+function DeleteConfirm({ info, onConfirm, onCancel }) {
+  const [typed, setTyped] = useState("");
+  const need = !!info.requireType;
+  return (
+    <div>
+      <p className="text-sm text-[#1C2B40] mb-3">Yakin mau hapus <span className="font-medium">{info.label}</span>? Setelah dihapus, kamu masih bisa menekan "Batalkan" selama sekitar 1,5 menit.</p>
+      {info.detail && <div className="text-xs px-3 py-2 rounded-md bg-[#F7F0DE] text-[#8A6A1F] border border-[#E9D8A6] mb-3">{info.detail}</div>}
+      {need && (
+        <div className="mb-3">
+          <label className="text-xs text-[#6B6455] block mb-1">Ketik HAPUS untuk melanjutkan</label>
+          <Input value={typed} onChange={(e) => setTyped(e.target.value)} />
+        </div>
+      )}
+      <div className="flex gap-2">
+        <Btn variant="danger" disabled={need && typed.trim().toUpperCase() !== "HAPUS"} onClick={onConfirm}>Ya, Hapus</Btn>
+        <Btn variant="ghost" onClick={onCancel}>Batal</Btn>
+      </div>
+    </div>
+  );
+}
+
+function BulkDateForm({ pesertaList, skemaMap, onApply, onCancel }) {
+  const batches = useMemo(() => [...new Set(pesertaList.map((p) => p.batch || ""))].sort(), [pesertaList]);
+  const [batchKey, setBatchKey] = useState(""); // "" = belum memilih, selain itu "b:" + nama batch
+  const [field, setField] = useState("mulai");
+  const [tanggal, setTanggal] = useState("");
+  const [sel, setSel] = useState({});
+  const [ack, setAck] = useState(false);
+
+  const anggota = batchKey ? pesertaList.filter((p) => "b:" + (p.batch || "") === batchKey) : [];
+  const fieldOpts = [{ v: "mulai", label: "Tanggal Mulai (Tahap 1)" }];
+  const seen = {};
+  anggota.forEach((p) => normTahap(skemaMap[p.skema]).forEach((t, i) => {
+    if (t.manual && !seen[i]) { seen[i] = true; fieldOpts.push({ v: "t:" + i, label: "Tanggal " + (t.label || "Tahap " + (i + 1)) + " (Tahap " + (i + 1) + ")" }); }
+  }));
+
+  const idx = field === "mulai" ? -1 : Number(field.slice(2));
+  const cur = (p) => (field === "mulai" ? p.tanggal_mulai || "" : (p.tanggal_tahap && p.tanggal_tahap[idx]) || "");
+  const applicable = (p) => field === "mulai" || !!normTahap(skemaMap[p.skema])[idx]?.manual;
+  const isSel = (p) => applicable(p) && (sel[p.id] !== undefined ? sel[p.id] : !cur(p));
+  const chosen = anggota.filter(isSel);
+  const overwrite = chosen.filter((p) => cur(p));
+  const tglWarn = cekTanggal(tanggal);
+  const sebelumMulai = field === "mulai" || !tanggal ? 0 : chosen.filter((p) => p.tanggal_mulai && p.tanggal_mulai > tanggal).length;
+  const invalid = tglWarn === "Tanggal tidak valid.";
+  const tidakBerlaku = anggota.filter((p) => !applicable(p)).length;
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-[#6B6455]">Isi satu tanggal untuk banyak peserta sekaligus. Secara default hanya peserta yang tanggalnya masih kosong yang dipilih, dan semua perubahan bisa dibatalkan setelahnya.</p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label className="text-xs text-[#6B6455] block mb-1">1. Batch</label>
+          <Select value={batchKey} onChange={(e) => { setBatchKey(e.target.value); setField("mulai"); setSel({}); setAck(false); }}>
+            <option value="">— Pilih batch —</option>
+            {batches.map((b) => <option key={b} value={"b:" + b}>{b || "(tanpa batch)"}</option>)}
+          </Select>
+        </div>
+        <div>
+          <label className="text-xs text-[#6B6455] block mb-1">2. Tanggal yang diisi</label>
+          <Select value={field} disabled={!batchKey} onChange={(e) => { setField(e.target.value); setSel({}); setAck(false); }}>
+            {fieldOpts.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
+          </Select>
+        </div>
+        <div>
+          <label className="text-xs text-[#6B6455] block mb-1">3. Tanggalnya</label>
+          <Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} />
+        </div>
+      </div>
+      <Warn items={[tglWarn, sebelumMulai > 0 ? sebelumMulai + " peserta terpilih punya tanggal mulai setelah tanggal ini. Periksa lagi." : ""]} />
+
+      {batchKey && (
+        <div>
+          <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
+            <div className="text-xs text-[#6B6455]">{anggota.length} peserta di batch ini{tidakBerlaku > 0 ? ", " + tidakBerlaku + " tidak memakai tanggal ini" : ""}</div>
+            <div className="flex gap-3 text-xs">
+              <button type="button" className="underline" onClick={() => setSel({})}>Hanya yang kosong</button>
+              <button type="button" className="underline" onClick={() => setSel(Object.fromEntries(anggota.filter(applicable).map((p) => [p.id, true])))}>Pilih semua</button>
+              <button type="button" className="underline" onClick={() => setSel(Object.fromEntries(anggota.map((p) => [p.id, false])))}>Kosongkan</button>
+            </div>
+          </div>
+          <div className="border border-[#E4DFD3] rounded-md bg-white max-h-64 overflow-y-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-[#8A8372] uppercase border-b border-[#E4DFD3]">
+                  <th className="px-3 py-2 w-8"></th><th className="px-3 py-2">Nama</th><th className="px-3 py-2">Sekarang</th><th className="px-3 py-2">Menjadi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {anggota.map((p) => {
+                  const ok = applicable(p);
+                  const on = isSel(p);
+                  const ada = !!cur(p);
+                  return (
+                    <tr key={p.id} className={"border-t border-[#EFEBDF] " + (on && ada ? "bg-[#FBF7EA]" : "")}>
+                      <td className="px-3 py-2"><input type="checkbox" disabled={!ok} checked={on} onChange={(e) => setSel({ ...sel, [p.id]: e.target.checked })} /></td>
+                      <td className="px-3 py-2">{p.nama}</td>
+                      <td className="px-3 py-2 text-[#6B6455]">{!ok ? "tidak berlaku" : ada ? fmtTanggal(cur(p)) : "kosong"}</td>
+                      <td className="px-3 py-2">{on && tanggal ? <span className={ada ? "text-[#8A6A1F] font-medium" : "text-[#3F6B4C] font-medium"}>{fmtTanggal(tanggal)}{ada ? " (menimpa)" : ""}</span> : <span className="text-[#8A8372]">-</span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {overwrite.length > 0 && (
+        <label className="flex items-start gap-2 text-xs px-3 py-2 rounded-md bg-[#F7E8E4] text-[#A6402F] border border-[#E9C4B9]">
+          <input type="checkbox" className="mt-0.5" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+          <span>{overwrite.length} peserta sudah punya tanggal dan akan <span className="font-medium">ditimpa</span>. Saya sudah memeriksa dan memang ingin mengganti.</span>
+        </label>
+      )}
+
+      <div className="flex items-center gap-3 flex-wrap">
+        <Btn disabled={!batchKey || !tanggal || invalid || chosen.length === 0 || (overwrite.length > 0 && !ack)} onClick={() => onApply(field, tanggal, chosen.map((p) => p.id))}>
+          {chosen.length > 0 ? "Terapkan ke " + chosen.length + " peserta" : "Terapkan"}
+        </Btn>
+        <Btn variant="ghost" onClick={onCancel}>Batal</Btn>
+        {chosen.length > 0 && <span className="text-xs text-[#6B6455]">{chosen.length - overwrite.length} diisi baru{overwrite.length ? ", " + overwrite.length + " menimpa" : ""}</span>}
+      </div>
+    </div>
+  );
+}
+
+function PesertaForm({ onSubmit, onCancel, initial, skemaList, pesertaList }) {
   const [nama, setNama] = useState(initial?.nama || "");
   const [wa, setWa] = useState(initial?.wa || "");
   const [batch, setBatch] = useState(initial?.batch || "");
   const [skema, setSkema] = useState(initial?.skema || skemaList[0]?.id || "");
   const [tanggalMulai, setTanggalMulai] = useState(initial?.tanggal_mulai || "");
+  const [tanggalTahap, setTanggalTahap] = useState(initial?.tanggal_tahap || {});
+  const skTerpilih = skemaList.find((x) => x.id === skema);
+  const tahapManual = normTahap(skTerpilih).map((t, i) => ({ ...t, i })).filter((t) => t.manual);
+
+  const dupe = pesertaList.some((p) => p.id !== initial?.id && normNama(p.nama) === normNama(nama));
+  const batchAda = [...new Set(pesertaList.map((p) => p.batch).filter(Boolean))];
+  const batchMirip = batch.trim() && !batchAda.includes(batch.trim()) ? batchAda.find((b) => normNama(b) === normNama(batch)) : null;
+  const tahapSebelumMulai = tahapManual.filter((t) => tanggalTahap[t.i] && tanggalMulai && tanggalTahap[t.i] < tanggalMulai);
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!nama) return; onSubmit({ nama, wa, batch, skema, tanggal_mulai: tanggalMulai || null }); }} className="space-y-3">
-      <div><label className="text-xs text-[#6B6455] block mb-1">Nama Peserta</label><Input value={nama} onChange={(e) => setNama(e.target.value)} required /></div>
-      <div><label className="text-xs text-[#6B6455] block mb-1">No. WhatsApp</label><Input value={wa} onChange={(e) => setWa(e.target.value)} /></div>
-      <div><label className="text-xs text-[#6B6455] block mb-1">Batch / Kategori</label><Input value={batch} onChange={(e) => setBatch(e.target.value)} /></div>
+    <form onSubmit={(e) => {
+      e.preventDefault();
+      if (!nama.trim() || dupe) return;
+      const tt = {};
+      tahapManual.forEach((t) => { if (tanggalTahap[t.i]) tt[t.i] = tanggalTahap[t.i]; });
+      onSubmit({ nama: nama.trim(), wa: wa.trim(), batch: batch.trim(), skema, tanggal_mulai: tanggalMulai || null, tanggal_tahap: tt });
+    }} className="space-y-3">
+      <div>
+        <label className="text-xs text-[#6B6455] block mb-1">Nama Peserta</label>
+        <Input value={nama} onChange={(e) => setNama(e.target.value)} required />
+        {dupe && <div className="mt-1 text-xs px-3 py-2 rounded-md bg-[#F7E8E4] text-[#A6402F] border border-[#E9C4B9]">Sudah ada peserta dengan nama ini. Pembayaran dicocokkan lewat nama, jadi nama harus berbeda (tambahkan inisial atau nama belakang).</div>}
+      </div>
+      <div><label className="text-xs text-[#6B6455] block mb-1">No. WhatsApp</label><Input value={wa} onChange={(e) => setWa(e.target.value)} /><Warn items={[cekWa(wa)]} /></div>
+      <div>
+        <label className="text-xs text-[#6B6455] block mb-1">Batch / Kategori</label>
+        <Input list="daftar-batch" value={batch} onChange={(e) => setBatch(e.target.value)} />
+        <datalist id="daftar-batch">{batchAda.map((b) => <option key={b} value={b} />)}</datalist>
+        {batchMirip && (
+          <div className="mt-1 text-xs text-[#8A6A1F]">Mirip dengan batch yang sudah ada: <button type="button" className="underline font-medium" onClick={() => setBatch(batchMirip)}>pakai "{batchMirip}"</button></div>
+        )}
+      </div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Program / Skema Cicilan</label>
         <Select value={skema} onChange={(e) => setSkema(e.target.value)}>
           {skemaList.map((sk) => <option key={sk.id} value={sk.id}>{sk.nama}</option>)}
         </Select>
       </div>
-      <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal Mulai (opsional)</label><Input type="date" value={tanggalMulai} onChange={(e) => setTanggalMulai(e.target.value)} /></div>
+      <div>
+        <label className="text-xs text-[#6B6455] block mb-1">Tanggal Mulai (opsional)</label>
+        <Input type="date" value={tanggalMulai} onChange={(e) => setTanggalMulai(e.target.value)} />
+        <Warn items={[cekTanggal(tanggalMulai)]} />
+      </div>
+      {tahapManual.map((t) => (
+        <div key={t.i}>
+          <label className="text-xs text-[#6B6455] block mb-1">Tanggal {t.label || "Tahap " + (t.i + 1)} (Tahap {t.i + 1})</label>
+          <Input type="date" value={tanggalTahap[t.i] || ""} onChange={(e) => setTanggalTahap({ ...tanggalTahap, [t.i]: e.target.value })} />
+          <Warn items={[cekTanggal(tanggalTahap[t.i]), tahapSebelumMulai.some((x) => x.i === t.i) ? "Tanggal ini lebih awal dari tanggal mulai peserta." : ""]} />
+          <div className="text-xs text-[#8A8372] mt-1">Kosongkan jika belum ada jadwalnya; tahap ini belum dihitung sebagai tagihan sampai tanggalnya diisi.</div>
+        </div>
+      ))}
       <div className="flex gap-2 pt-2">
-        <Btn type="submit">Simpan</Btn>
+        <Btn type="submit" disabled={!nama.trim() || dupe}>Simpan</Btn>
         <Btn type="button" variant="ghost" onClick={onCancel}>Batal</Btn>
       </div>
     </form>
   );
 }
 
-function SkemaForm({ initial, onSubmit, onCancel }) {
+function SkemaForm({ initial, onSubmit, onCancel, jumlahPeserta }) {
   const [nama, setNama] = useState(initial.nama || "");
-  const [interval, setIntervalBulan] = useState(initial.interval || 1);
-  const [tahap, setTahap] = useState(initial.tahap && initial.tahap.length ? initial.tahap.map(String) : [""]);
+  const [rows, setRows] = useState(() => {
+    const t = normTahap(initial);
+    return t.length ? t.map((x) => ({ nominal: String(x.nominal), offset: String(x.offset), manual: x.manual, label: x.label })) : [{ nominal: "", offset: "0", manual: false, label: "" }];
+  });
   const [totalBagi, setTotalBagi] = useState("");
   const [nBagi, setNBagi] = useState("");
-  const total = tahap.reduce((a, n) => a + (Number(n) || 0), 0);
+  const total = rows.reduce((a, r) => a + (Number(r.nominal) || 0), 0);
+  const setRow = (i, patch) => setRows(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
 
   function bagiRata() {
     const n = Math.floor(Number(nBagi));
@@ -932,26 +1357,30 @@ function SkemaForm({ initial, onSubmit, onCancel }) {
     if (!(n > 0) || !(t > 0)) return;
     const base = Math.floor(t / n);
     const sisa = t - base * n;
-    setTahap(Array.from({ length: n }, (_, i) => String(i === 0 ? base + sisa : base)));
+    setRows(Array.from({ length: n }, (_, i) => ({
+      nominal: String(i === 0 ? base + sisa : base),
+      offset: rows[i] ? rows[i].offset : (i === 0 ? "0" : "1"),
+      manual: rows[i] ? rows[i].manual : false,
+      label: rows[i] ? rows[i].label : "",
+    })));
   }
 
   return (
     <form onSubmit={(e) => {
       e.preventDefault();
-      const nums = tahap.map((n) => Number(n)).filter((n) => n > 0);
-      if (!nama.trim() || nums.length === 0) return;
-      onSubmit({ nama: nama.trim(), interval: Number(interval) > 0 ? Number(interval) : 1, tahap: nums });
+      const tahap = rows
+        .filter((r) => Number(r.nominal) > 0)
+        .map((r, i) => ({ nominal: Number(r.nominal), offset: i === 0 ? 0 : (Number(r.offset) >= 0 ? Number(r.offset) : 1), manual: i > 0 && !!r.manual, label: r.label.trim() }));
+      if (!nama.trim() || tahap.length === 0) return;
+      onSubmit({ nama: nama.trim(), tahap });
     }} className="space-y-4">
       {initial.id && (
-        <div className="text-xs px-3 py-2 rounded-md bg-[#F7F0DE] text-[#8A6A1F] border border-[#E9D8A6]">Perubahan nominal berlaku untuk semua peserta di program ini dan langsung memengaruhi status LUNAS/AMAN/NUNGGAK mereka.</div>
+        <div className="text-xs px-3 py-2 rounded-md bg-[#F7F0DE] text-[#8A6A1F] border border-[#E9D8A6]">Perubahan nominal atau jadwal berlaku untuk {jumlahPeserta} peserta di program ini dan langsung memengaruhi status LUNAS/AMAN/NUNGGAK mereka.</div>
       )}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="col-span-2"><label className="text-xs text-[#6B6455] block mb-1">Nama Program</label><Input value={nama} onChange={(e) => setNama(e.target.value)} placeholder="mis. Caregiver Jepang Batch 6" required /></div>
-        <div><label className="text-xs text-[#6B6455] block mb-1">Jarak antar tahap (bulan)</label><Input type="number" min="1" value={interval} onChange={(e) => setIntervalBulan(e.target.value)} /></div>
-      </div>
+      <div><label className="text-xs text-[#6B6455] block mb-1">Nama Program</label><Input value={nama} onChange={(e) => setNama(e.target.value)} placeholder="mis. Caregiver Jepang Batch 6" required /></div>
 
       <div className="rounded-md border border-[#E4DFD3] bg-white p-3">
-        <div className="text-xs text-[#6B6455] mb-2">Bagi rata otomatis (opsional)</div>
+        <div className="text-xs text-[#6B6455] mb-2">Bagi rata nominal otomatis (opsional)</div>
         <div className="flex gap-2 items-center flex-wrap">
           <div className="w-40"><Input type="number" placeholder="Total biaya" value={totalBagi} onChange={(e) => setTotalBagi(e.target.value)} /></div>
           <div className="w-28"><Input type="number" placeholder="Jml tahap" value={nBagi} onChange={(e) => setNBagi(e.target.value)} /></div>
@@ -960,23 +1389,41 @@ function SkemaForm({ initial, onSubmit, onCancel }) {
       </div>
 
       <div>
-        <label className="text-xs text-[#6B6455] block mb-1">Nominal per Tahap</label>
+        <div className="text-xs text-[#6B6455] mb-1">Rincian tahap. "Jarak" = berapa bulan setelah tahap sebelumnya. Centang "per peserta" kalau tanggal tahap itu belum pasti dan akan diisi di data masing-masing peserta (tahap berikutnya ikut jarak dari tanggal itu).</div>
         <div className="space-y-2">
-          {tahap.map((n, i) => (
-            <div key={i} className="flex gap-2 items-center">
-              <div className="w-20 text-sm text-[#6B6455]">Tahap {i + 1}</div>
-              <div className="flex-1"><Input type="number" value={n} onChange={(e) => setTahap(tahap.map((x, idx) => (idx === i ? e.target.value : x)))} /></div>
-              <button type="button" disabled={tahap.length === 1} onClick={() => setTahap(tahap.filter((_, idx) => idx !== i))} className="px-2 py-2 text-[#A6402F] disabled:opacity-30" title="Hapus tahap">×</button>
+          {rows.map((r, i) => (
+            <div key={i} className="rounded-md border border-[#EFEBDF] bg-white p-2">
+              <div className="flex gap-2 items-center">
+                <div className="w-16 text-sm text-[#6B6455]">Tahap {i + 1}</div>
+                <div className="flex-1 min-w-[110px]"><Input type="number" placeholder="Nominal" value={r.nominal} onChange={(e) => setRow(i, { nominal: e.target.value })} /></div>
+                {i === 0 ? (
+                  <div className="w-44 text-xs text-[#8A8372]">Jatuh tempo saat tanggal mulai</div>
+                ) : (
+                  <>
+                    <div className="w-24"><Input type="number" min="0" placeholder="Jarak" disabled={r.manual} value={r.manual ? "" : r.offset} onChange={(e) => setRow(i, { offset: e.target.value })} /></div>
+                    <label className="flex items-center gap-1 text-xs text-[#6B6455] whitespace-nowrap">
+                      <input type="checkbox" checked={r.manual} onChange={(e) => setRow(i, { manual: e.target.checked })} /> per peserta
+                    </label>
+                  </>
+                )}
+                <button type="button" disabled={rows.length === 1} onClick={() => setRows(rows.filter((_, idx) => idx !== i))} className="px-2 py-1 text-[#A6402F] disabled:opacity-30" title="Hapus tahap">×</button>
+              </div>
+              {r.manual && i > 0 && (
+                <div className="mt-2 ml-16"><Input placeholder="Nama tanggal (mis. Mulai pelatihan bahasa Jepang)" value={r.label} onChange={(e) => setRow(i, { label: e.target.value })} /></div>
+              )}
             </div>
           ))}
         </div>
-        <button type="button" onClick={() => setTahap([...tahap, ""])} className="mt-2 text-xs text-[#1C2B40] hover:underline">+ Tambah tahap</button>
+        <button type="button" onClick={() => setRows([...rows, { nominal: "", offset: rows.length ? (rows[rows.length - 1].offset || "1") : "0", manual: false, label: "" }])} className="mt-2 text-xs text-[#1C2B40] hover:underline">+ Tambah tahap</button>
       </div>
 
       <div className="flex justify-between items-center border-t border-[#E4DFD3] pt-3 text-sm">
         <span className="text-[#6B6455]">Total Biaya Program</span>
         <span className="font-display font-semibold text-lg">{fmtRp(total)}</span>
       </div>
+      {initial.id && total !== normTahap(initial).reduce((a, t) => a + t.nominal, 0) && (
+        <Warn items={["Total biaya program berubah dari " + fmtRp(normTahap(initial).reduce((a, t) => a + t.nominal, 0)) + " menjadi " + fmtRp(total) + ". Pastikan ini disengaja."]} />
+      )}
       <div className="flex gap-2">
         <Btn type="submit" disabled={total <= 0 || !nama.trim()}>Simpan Program</Btn>
         <Btn type="button" variant="ghost" onClick={onCancel}>Batal</Btn>
@@ -985,24 +1432,58 @@ function SkemaForm({ initial, onSubmit, onCancel }) {
   );
 }
 
-function LogForm({ pesertaList, onSubmit, onCancel, initial }) {
-  const [nama, setNama] = useState(initial?.nama || pesertaList[0]?.nama || "");
+function LogForm({ pesertaList, onSubmit, onCancel, initial, logList, skemaMap, kwitansiHist }) {
+  const [nama, setNama] = useState(initial?.nama || "");
   const [tanggal, setTanggal] = useState(initial?.tanggal || new Date().toISOString().slice(0, 10));
   const [nominal, setNominal] = useState(initial?.nominal ?? "");
   const [keterangan, setKeterangan] = useState(initial?.keterangan || "");
+  const [ackDup, setAckDup] = useState(false);
+
+  const p = pesertaList.find((x) => normNama(x.nama) === normNama(nama));
+  const lain = logList.filter((l) => l.id !== initial?.id);
+  const st = p ? computeStatus(skemaMap, p, lain, new Date()) : null;
+  const nom = Number(nominal) || 0;
+  const sisa = st ? Math.max(0, st.totalBiaya - st.terbayar) : 0;
+  const dupPersis = nom > 0 && lain.some((l) => normNama(l.nama) === normNama(nama) && l.tanggal === tanggal && Number(l.nominal) === nom);
+  const selisihHari = (x, y) => Math.abs(Math.round((new Date(x + "T00:00:00") - new Date(y + "T00:00:00")) / 86400000));
+  const dupMirip = !dupPersis && nom > 0 && lain.find((l) => normNama(l.nama) === normNama(nama) && Number(l.nominal) === nom && selisihHari(l.tanggal, tanggal) <= 3);
+  const kw = initial ? kwitansiHist.find((k) => k.logId === initial.id) : null;
+  const peringatan = [
+    cekTanggal(tanggal, "pembayaran"),
+    nom > 0 && nom < 100000 ? "Nominal hanya " + fmtRp(nom) + ". Pastikan tidak kurang angka nol." : "",
+    st && nom > 0 && nom > sisa ? "Melebihi sisa biaya program (" + fmtRp(sisa) + ") sebesar " + fmtRp(nom - sisa) + ". Abaikan jika ini pembayaran biaya tambahan di luar program." : "",
+    dupMirip ? "Ada pembayaran dengan nominal sama atas nama ini pada " + fmtTanggal(dupMirip.tanggal) + ". Pastikan bukan input ganda." : "",
+    kw ? "Kwitansi " + kw.nomor + " untuk pembayaran ini sudah dibuat. Mengubah data di sini tidak mengubah kwitansi yang sudah ada." : "",
+  ];
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!nama || !nominal) return; onSubmit({ nama, tanggal, nominal, keterangan }); }} className="space-y-3">
-      <div><label className="text-xs text-[#6B6455] block mb-1">Peserta</label>
-        <Select value={nama} onChange={(e) => setNama(e.target.value)}>
-          {pesertaList.map((p) => <option key={p.id} value={p.nama}>{p.nama}</option>)}
+    <form onSubmit={(e) => { e.preventDefault(); if (!p || nom <= 0 || (dupPersis && !ackDup)) return; onSubmit({ nama: p.nama, tanggal, nominal: nom, keterangan: keterangan.trim() }); }} className="space-y-3">
+      <div>
+        <label className="text-xs text-[#6B6455] block mb-1">Peserta</label>
+        <Select value={p ? p.nama : ""} onChange={(e) => { setNama(e.target.value); setAckDup(false); }}>
+          <option value="">— Pilih peserta —</option>
+          {[...pesertaList].sort((x, y) => x.nama.localeCompare(y.nama)).map((x) => <option key={x.id} value={x.nama}>{x.nama}</option>)}
         </Select>
+        {p && st && (
+          <div className="mt-1 text-xs text-[#6B6455]">{p.batch || "tanpa batch"} · {skemaMap[p.skema]?.nama || "program?"} · terbayar {fmtRp(st.terbayar)} dari {fmtRp(st.totalBiaya)} · status {st.label}</div>
+        )}
       </div>
-      <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal Transfer</label><Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} /></div>
-      <div><label className="text-xs text-[#6B6455] block mb-1">Nominal Diterima (Rp)</label><Input type="number" value={nominal} onChange={(e) => setNominal(e.target.value)} required /></div>
+      <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal Transfer</label><Input type="date" value={tanggal} onChange={(e) => { setTanggal(e.target.value); setAckDup(false); }} /></div>
+      <div>
+        <label className="text-xs text-[#6B6455] block mb-1">Nominal Diterima (Rp)</label>
+        <Input type="number" min="0" value={nominal} onChange={(e) => { setNominal(e.target.value); setAckDup(false); }} required />
+        {nom > 0 && <div className="mt-1 text-xs text-[#1C2B40]"><span className="font-medium">{fmtRp(nom)}</span> <span className="text-[#6B6455]">({terbilangRupiah(nom)})</span></div>}
+      </div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Keterangan</label><Input value={keterangan} onChange={(e) => setKeterangan(e.target.value)} placeholder="mis. Transfer tahap 3" /></div>
+      <Warn items={peringatan} />
+      {dupPersis && (
+        <label className="flex items-start gap-2 text-xs px-3 py-2 rounded-md bg-[#F7E8E4] text-[#A6402F] border border-[#E9C4B9]">
+          <input type="checkbox" className="mt-0.5" checked={ackDup} onChange={(e) => setAckDup(e.target.checked)} />
+          <span>Pembayaran dengan peserta, tanggal, dan nominal yang sama persis sudah tercatat. Ini kemungkinan input ganda. Centang jika memang pembayaran terpisah.</span>
+        </label>
+      )}
       <div className="flex gap-2 pt-2">
-        <Btn type="submit">Simpan</Btn>
+        <Btn type="submit" disabled={!p || nom <= 0 || (dupPersis && !ackDup)}>Simpan</Btn>
         <Btn type="button" variant="ghost" onClick={onCancel}>Batal</Btn>
       </div>
     </form>
@@ -1010,18 +1491,19 @@ function LogForm({ pesertaList, onSubmit, onCancel, initial }) {
 }
 
 function InvoicePicker({ pesertaList, onPick, onCancel }) {
-  const [id, setId] = useState(pesertaList[0]?.id || "");
+  const [id, setId] = useState("");
   return (
     <div className="space-y-3">
       <p className="text-sm text-[#6B6455]">Pilih peserta untuk invoice di luar cicilan reguler, misalnya sewa asrama atau biaya tambahan lain. Peserta yang sudah lunas pun bisa dipilih.</p>
       <div>
         <label className="text-xs text-[#6B6455] block mb-1">Peserta</label>
         <Select value={id} onChange={(e) => setId(e.target.value)}>
-          {pesertaList.map((p) => <option key={p.id} value={p.id}>{p.nama}</option>)}
+          <option value="">— Pilih peserta —</option>
+          {[...pesertaList].sort((x, y) => x.nama.localeCompare(y.nama)).map((p) => <option key={p.id} value={p.id}>{p.nama}{p.batch ? " (" + p.batch + ")" : ""}</option>)}
         </Select>
       </div>
       <div className="flex gap-2 pt-2">
-        <Btn onClick={() => onPick(id)}>Lanjut</Btn>
+        <Btn disabled={!id} onClick={() => onPick(id)}>Lanjut</Btn>
         <Btn variant="ghost" onClick={onCancel}>Batal</Btn>
       </div>
     </div>
@@ -1042,7 +1524,7 @@ function InvoiceEditForm({ initial, onSubmit, onCancel }) {
     <form onSubmit={(e) => { e.preventDefault(); onSubmit({ nama, batch, tanggal, tahap: initial.tahap, items: items.filter((it) => it.deskripsi || it.nominal) }); }} className="space-y-3">
       <div><label className="text-xs text-[#6B6455] block mb-1">Nama Peserta</label><Input value={nama} onChange={(e) => setNama(e.target.value)} required /></div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Batch</label><Input value={batch} onChange={(e) => setBatch(e.target.value)} /></div>
-      <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal Invoice</label><Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} /></div>
+      <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal Invoice</label><Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} /><Warn items={[cekTanggal(tanggal)]} /></div>
 
       <div>
         <label className="text-xs text-[#6B6455] block mb-1">Rincian Tagihan</label>
@@ -1082,7 +1564,7 @@ function KwitansiEditForm({ initial, onSubmit, onCancel }) {
   return (
     <form onSubmit={(e) => { e.preventDefault(); onSubmit({ nama, tanggal, nominal, keterangan, penandatangan, jabatan, logId: initial.logId }); }} className="space-y-3">
       <div><label className="text-xs text-[#6B6455] block mb-1">Nama Peserta</label><Input value={nama} onChange={(e) => setNama(e.target.value)} required /></div>
-      <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal</label><Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} /></div>
+      <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal</label><Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} /><Warn items={[cekTanggal(tanggal, "pembayaran")]} /></div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Nominal (Rp)</label><Input type="number" value={nominal} onChange={(e) => setNominal(e.target.value)} required /></div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Untuk Pembayaran</label><Input value={keterangan} onChange={(e) => setKeterangan(e.target.value)} /></div>
       <div className="grid grid-cols-2 gap-3">
