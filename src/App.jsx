@@ -1611,7 +1611,7 @@ function InvoiceDoc({ data }) {
         </tfoot>
       </table>
       <div className="text-xs text-[#6B6455] leading-relaxed">
-        Mohon transfer ke rekening BNI 180 880 5875 a.n. Maju Usaha Inovasi paling lambat 7 hari sejak invoice ini diterbitkan.
+        Mohon transfer ke rekening BNI 180 880 5875 a.n. Maju Usaha Inovasi paling lambat tanggal 20 setiap bulannya.
       </div>
     </Letterhead>
   );
