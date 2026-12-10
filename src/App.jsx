@@ -263,11 +263,12 @@ const FONTS = (
     .font-display { font-family: 'Fraunces', serif; }
     .font-body { font-family: 'IBM Plex Sans', sans-serif; }
     .font-mono { font-family: 'IBM Plex Mono', monospace; }
+    @page { size: A4; margin: 0; }
     @media print {
-      body * { visibility: hidden; }
-      .print-area, .print-area * { visibility: visible; }
-      .print-area { display: block !important; position: absolute; top: 0; left: 0; width: 100%; margin: 0; padding: 0; }
-      .no-print { display: none !important; }
+      html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+      .app-root { min-height: 0 !important; background: #fff !important; }
+      .app-shell, .no-print { display: none !important; }
+      .print-area { display: block !important; position: static; width: 100%; margin: 0; padding: 12mm 0; }
     }
     .print-only { display: none; }
   `}</style>
@@ -680,9 +681,9 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-[600px] bg-[#F7F5EF] font-body">
+    <div className="app-root min-h-[600px] bg-[#F7F5EF] font-body">
       {FONTS}
-      <div className="flex flex-col md:flex-row">
+      <div className="app-shell flex flex-col md:flex-row">
         {/* Sidebar */}
         <div className="md:w-56 bg-[#1C2B40] text-white md:min-h-[600px] no-print">
           <div className="px-5 py-5 border-b border-white/10">
