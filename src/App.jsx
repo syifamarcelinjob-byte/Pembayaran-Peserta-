@@ -22,6 +22,21 @@ const fmtTanggal = (s) => {
   return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
 };
 const today = () => new Date();
+// Tanggal lokal (WIB) dalam format YYYY-MM-DD. toISOString() memakai UTC sehingga dini hari bisa mundur sehari.
+const todayStr = () => {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+};
+const fmtTanggalPanjang = (s) => {
+  if (!s) return "";
+  return new Date(s + "T00:00:00").toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+};
+// Usulan awal batas pembayaran: tanggal 20 bulan ini, atau bulan depan kalau tanggal 20 sudah lewat. Bisa diubah.
+const defaultJatuhTempo = () => {
+  const d = new Date();
+  const r = new Date(d.getFullYear(), d.getDate() <= 20 ? d.getMonth() : d.getMonth() + 1, 20);
+  return r.getFullYear() + "-" + String(r.getMonth() + 1).padStart(2, "0") + "-20";
+};
 
 // Satu tahap = { nominal, offset (bulan setelah tahap sebelumnya), manual (tanggal ditentukan per peserta), label }.
 // Data lama berupa angka biasa tetap terbaca (jarak mengikuti sk.interval).
@@ -571,7 +586,7 @@ export default function App() {
   function openInvoiceDraft(p, s) {
     setDraftInvoice({
       nama: p.nama, batch: p.batch, tahap: s.tahap,
-      tanggal: new Date().toISOString().slice(0, 10),
+      tanggal: todayStr(), jatuhTempo: defaultJatuhTempo(),
       items: [{ deskripsi: `Pembayaran Program Pelatihan — s.d. Tahap ${s.tahap}`, nominal: -s.selisih }],
     });
   }
@@ -580,7 +595,7 @@ export default function App() {
     if (!p) return;
     setDraftInvoice({
       nama: p.nama, batch: p.batch, tahap: null,
-      tanggal: new Date().toISOString().slice(0, 10),
+      tanggal: todayStr(), jatuhTempo: defaultJatuhTempo(),
       items: [{ deskripsi: "", nominal: "" }],
     });
     setPickingInvoice(false);
@@ -589,7 +604,7 @@ export default function App() {
     const nomor = `INV-${yyyymm(draft.tanggal)}-${seq3(invoices.length + 1)}`;
     const items = (draft.items || []).map((it) => ({ deskripsi: it.deskripsi, nominal: Number(it.nominal) || 0 }));
     const total = items.reduce((a, it) => a + it.nominal, 0);
-    const data = { nomor, nama: draft.nama, batch: draft.batch, tanggal: draft.tanggal, tahap: draft.tahap, items, deskripsi: items[0]?.deskripsi || "", nominal: total };
+    const data = { nomor, nama: draft.nama, batch: draft.batch, tanggal: draft.tanggal, jatuhTempo: draft.jatuhTempo || "", tahap: draft.tahap, items, deskripsi: items[0]?.deskripsi || "", nominal: total };
     return run(async () => {
       if (await setInvoices([...invoices, data])) { setPreviewDoc({ type: "invoice", data }); setDraftInvoice(null); }
     });
@@ -1435,7 +1450,7 @@ function SkemaForm({ initial, onSubmit, onCancel, jumlahPeserta }) {
 
 function LogForm({ pesertaList, onSubmit, onCancel, initial, logList, skemaMap, kwitansiHist }) {
   const [nama, setNama] = useState(initial?.nama || "");
-  const [tanggal, setTanggal] = useState(initial?.tanggal || new Date().toISOString().slice(0, 10));
+  const [tanggal, setTanggal] = useState(initial?.tanggal || todayStr());
   const [nominal, setNominal] = useState(initial?.nominal ?? "");
   const [keterangan, setKeterangan] = useState(initial?.keterangan || "");
   const [ackDup, setAckDup] = useState(false);
@@ -1515,6 +1530,7 @@ function InvoiceEditForm({ initial, onSubmit, onCancel }) {
   const [nama, setNama] = useState(initial.nama);
   const [batch, setBatch] = useState(initial.batch || "");
   const [tanggal, setTanggal] = useState(initial.tanggal);
+  const [jatuhTempo, setJatuhTempo] = useState(initial.jatuhTempo || "");
   const [items, setItems] = useState(
     initial.items && initial.items.length ? initial.items : [{ deskripsi: initial.deskripsi || "", nominal: initial.nominal || "" }]
   );
@@ -1522,10 +1538,16 @@ function InvoiceEditForm({ initial, onSubmit, onCancel }) {
   const setItem = (i, patch) => setItems(items.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); onSubmit({ nama, batch, tanggal, tahap: initial.tahap, items: items.filter((it) => it.deskripsi || it.nominal) }); }} className="space-y-3">
+    <form onSubmit={(e) => { e.preventDefault(); onSubmit({ nama, batch, tanggal, jatuhTempo, tahap: initial.tahap, items: items.filter((it) => it.deskripsi || it.nominal) }); }} className="space-y-3">
       <div><label className="text-xs text-[#6B6455] block mb-1">Nama Peserta</label><Input value={nama} onChange={(e) => setNama(e.target.value)} required /></div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Batch</label><Input value={batch} onChange={(e) => setBatch(e.target.value)} /></div>
       <div><label className="text-xs text-[#6B6455] block mb-1">Tanggal Invoice</label><Input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} /><Warn items={[cekTanggal(tanggal)]} /></div>
+      <div>
+        <label className="text-xs text-[#6B6455] block mb-1">Batas Pembayaran (opsional)</label>
+        <Input type="date" value={jatuhTempo} onChange={(e) => setJatuhTempo(e.target.value)} />
+        <Warn items={[jatuhTempo && tanggal && jatuhTempo < tanggal ? "Batas pembayaran lebih awal dari tanggal invoice." : "", cekTanggal(jatuhTempo)]} />
+        <div className="text-xs text-[#8A8372] mt-1">Tercetak di invoice sebagai "paling lambat {jatuhTempo ? fmtTanggalPanjang(jatuhTempo) : "…"}". Kosongkan jika tidak ingin mencantumkan batas waktu.</div>
+      </div>
 
       <div>
         <label className="text-xs text-[#6B6455] block mb-1">Rincian Tagihan</label>
@@ -1612,7 +1634,7 @@ function InvoiceDoc({ data }) {
         </tfoot>
       </table>
       <div className="text-xs text-[#6B6455] leading-relaxed">
-        Mohon transfer ke rekening BNI 180 880 5875 a.n. Maju Usaha Inovasi paling lambat tanggal 20 setiap bulannya.
+        Mohon transfer ke rekening BNI 180 880 5875 a.n. Maju Usaha Inovasi{data.jatuhTempo ? " paling lambat " + fmtTanggalPanjang(data.jatuhTempo) : data.jatuhTempo === undefined ? " paling lambat tanggal 20 setiap bulannya" : ""}.
       </div>
     </Letterhead>
   );
